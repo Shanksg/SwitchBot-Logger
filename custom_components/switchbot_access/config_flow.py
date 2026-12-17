@@ -1,0 +1,229 @@
+"""Select a core lock, then label observed keypad credentials locally."""
+
+import probatio
+from homeassistant import config_entries
+from homeassistant.core import callback
+from homeassistant.helpers import selector
+
+from . import DOMAIN, lock_entity
+from .matching import (
+    EXPORT_PREFIX,
+    ZoneMismatch,
+    import_events,
+    local_minute,
+    suggest_names,
+    valid_label,
+)
+
+
+class AccessFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    async def async_step_user(self, user_input=None):
+        choices = {
+            parent.entry_id: f"{parent.title} ({entity_id})"
+            for parent in self.hass.config_entries.async_entries("switchbot")
+            if parent.data.get("sensor_type") == "lock_ultra"
+            and (entity_id := lock_entity(self.hass, parent.entry_id))
+        }
+        if not choices:
+            return self.async_abort(reason="no_lock")
+        if user_input is not None:
+            lock = user_input["lock"]
+            if lock not in choices:
+                return self.async_abort(reason="no_lock")
+            await self.async_set_unique_id(lock)
+            self._abort_if_unique_id_configured()
+            parent = self.hass.config_entries.async_get_entry(lock)
+            return self.async_create_entry(
+                title=f"{parent.title} access", data={"lock": lock}
+            )
+        return self.async_show_form(
+            step_id="user",
+            data_schema=probatio.Schema(
+                {probatio.Required("lock"): probatio.In(choices)}
+            ),
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return NamesFlow()
+
+
+class NamesFlow(config_entries.OptionsFlow):
+    async def async_step_init(self, user_input=None):
+        entry = self.config_entry
+        names = dict(entry.options.get("names", {}))
+        seen = (
+            entry.runtime_data.seen
+            if entry.state is config_entries.ConfigEntryState.LOADED
+            else {}
+        )
+        keys = set(names) | set(seen)
+        if not keys:
+            return self.async_abort(reason="no_credentials")
+        if user_input is not None:
+            key = user_input["credential"]
+            if key == "match":
+                return await self.async_step_match()
+            if key not in keys:
+                return self.async_abort(reason="no_credentials")
+            self.credential = key
+            return await self.async_step_manual()
+
+        # Pass row labels in the form so even a cached frontend translation
+        # bundle can display the full list of IDs without a navigation menu.
+        choices = []
+        for key in sorted(keys, key=lambda k: (seen.get(k, ""), k), reverse=True):
+            when = local_minute(seen[key]) if key in seen else "No recent use"
+            label = f"{key} · {names.get(key, 'Unassigned')} · {when}"
+            choices.append({"value": key, "label": label})
+        choices.append({"value": "match", "label": "Match names from app history"})
+        return self.async_show_form(
+            step_id="init",
+            description_placeholders={"count": str(len(keys))},
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("credential"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=choices,
+                            mode=selector.SelectSelectorMode.LIST,
+                            sort=False,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_manual(self, user_input=None):
+        names = dict(self.config_entry.options.get("names", {}))
+        key = self.credential
+        errors = {}
+        if user_input is not None:
+            name = user_input.get("name", "").strip()
+            if name and not valid_label(name):
+                errors["base"] = "invalid_name"
+        if user_input is not None and not errors:
+            if name:
+                names[key] = name
+            else:
+                names.pop(key, None)
+            options = dict(self.config_entry.options)
+            if "imported" in options:
+                evidence = dict(options["imported"])
+                evidence.pop(key, None)
+                options["imported"] = evidence
+            return self.async_create_entry(title="", data={**options, "names": names})
+        return self.async_show_form(
+            step_id="manual",
+            errors=errors,
+            description_placeholders={"credential": key},
+            data_schema=probatio.Schema(
+                {
+                    probatio.Optional(
+                        "name", description={"suggested_value": names.get(key, "")}
+                    ): probatio.All(str, probatio.Length(max=60))
+                }
+            ),
+        )
+
+    async def async_step_match(self, user_input=None):
+        entry = self.config_entry
+        if entry.state is not config_entries.ConfigEntryState.LOADED:
+            return self.async_abort(reason="no_credentials")
+        errors = {}
+        if user_input is not None:
+            history = entry.runtime_data
+            try:
+                if len(user_input["rows"]) > 50000:
+                    raise ValueError("Too many rows")
+                rows = user_input["rows"].strip()
+                events = history.events + history.scan_events
+                self.evidence = {}
+                self.original = dict(entry.options.get("names", {}))
+                if rows.startswith(EXPORT_PREFIX):
+                    if history.scanning:
+                        return self.async_abort(reason="scanning")
+                    self.evidence, self.skipped = import_events(
+                        rows, events, history.seen
+                    )
+                    self.proposals = {
+                        key: values[max(values)]
+                        for key, values in self.evidence.items()
+                        if values[max(values)] != self.original.get(key)
+                    }
+                    if not self.proposals and self.evidence:
+                        return self.async_abort(reason="unchanged")
+                else:
+                    self.proposals, self.skipped = suggest_names(
+                        rows, events, self.original
+                    )
+            except ZoneMismatch:
+                errors["base"] = "invalid_zone"
+            except ValueError:
+                errors["base"] = "invalid_rows"
+            else:
+                if self.proposals:
+                    return await self.async_step_review()
+                errors["base"] = "no_matches"
+        return self.async_show_form(
+            step_id="match",
+            errors=errors,
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("rows"): selector.TextSelector(
+                        selector.TextSelectorConfig(multiline=True)
+                    )
+                }
+            ),
+        )
+
+    async def async_step_review(self, user_input=None):
+        if user_input is not None:
+            if self.config_entry.state is not config_entries.ConfigEntryState.LOADED:
+                return self.async_abort(reason="history_changed")
+            options = dict(self.config_entry.options)
+            names = dict(options.get("names", {}))
+            imported = dict(options.get("imported", {}))
+            for key in user_input["apply"]:
+                if key not in self.proposals or names.get(key) != self.original.get(
+                    key
+                ):
+                    continue
+                if key in self.evidence:
+                    values = self.evidence[key]
+                    history = self.config_entry.runtime_data
+                    if history.scanning or history.seen.get(key) != max(values):
+                        return self.async_abort(reason="history_changed")
+                    # Preserve exact earlier evidence through later resyncs.
+                    prior = {**values, **imported.get(key, {})}
+                    prior[max(values)] = self.proposals[key]
+                    imported[key] = {t: prior[t] for t in sorted(prior)[-250:]}
+                names[key] = self.proposals[key]
+            if imported:
+                options["imported"] = imported
+            return self.async_create_entry(title="", data={**options, "names": names})
+        options = []
+        for key, label in self.proposals.items():
+            previous = self.original.get(key)
+            change = f"{previous} → {label}" if previous else label
+            options.append({"value": key, "label": f"{key} · {change}"})
+        return self.async_show_form(
+            step_id="review",
+            description_placeholders={"skipped": str(self.skipped)},
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        "apply",
+                        default=[k for k in self.proposals if k not in self.original],
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options,
+                            multiple=True,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )

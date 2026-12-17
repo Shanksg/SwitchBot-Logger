@@ -1,0 +1,376 @@
+"""Exercise the custom component in a temporary, offline Home Assistant instance."""
+
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import AsyncMock
+
+import probatio
+import yaml
+from homeassistant import bootstrap, config_entries, core, loader
+from homeassistant.components.marketplace.repositories.integration import (
+    _check_loadable_manifest,
+)
+from homeassistant.components.marketplace.utils.validate import (
+    REPOSITORY_MANIFEST_VALUES,
+)
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.template import Template
+from homeassistant.util import dt as dt_util
+from switchbot import SwitchbotLockUltra
+from test_history import END, row
+
+from custom_components.switchbot_access.matching import local_minute
+
+DOMAIN = "switchbot_access"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class TestCore(unittest.IsolatedAsyncioTestCase):
+    def test_manifests(self):
+        _check_loadable_manifest(ROOT / "custom_components" / DOMAIN, DOMAIN)
+        for key, value in json.loads((ROOT / "hacs.json").read_text()).items():
+            self.assertEqual(REPOSITORY_MANIFEST_VALUES[key](value), value)
+
+    async def test_core(self):
+        sandbox = tempfile.TemporaryDirectory()
+        self.addCleanup(sandbox.cleanup)
+        (Path(sandbox.name) / "custom_components").symlink_to(
+            ROOT / "custom_components"
+        )
+        hass = core.HomeAssistant(sandbox.name)
+        loader.async_setup(hass)
+        hass.config.skip_pip = True
+        entries = hass.config_entries = config_entries.ConfigEntries(hass, {})
+        self.assertTrue(await bootstrap.async_load_base_functionality(hass))
+        self.addAsyncCleanup(hass.async_stop, force=True)
+        hass.config.components.add("switchbot")
+        parent = config_entries.ConfigEntry(
+            domain="switchbot",
+            title="Front door",
+            data={"sensor_type": "lock_ultra"},
+            version=1,
+            minor_version=1,
+            source="user",
+            unique_id="test_lock",
+            options={},
+            discovery_keys=MappingProxyType({}),
+            subentries_data=(),
+            state=config_entries.ConfigEntryState.LOADED,
+        )
+        entries._entries[parent.entry_id] = parent
+        send = AsyncMock(
+            spec=SwitchbotLockUltra._send_command,
+            side_effect=[b"\1", b"\1" + row(), END],
+        )
+        parent.runtime_data = SimpleNamespace(
+            device=SimpleNamespace(_send_command=send)
+        )
+        lock = er.async_get(hass).async_get_or_create(
+            "lock",
+            "switchbot",
+            "test_lock",
+            config_entry=parent,
+            suggested_object_id="front_door",
+        )
+        hass.states.async_set(lock.entity_id, "locked")
+        flow = await entries.flow.async_init(DOMAIN, context={"source": "user"})
+        self.assertEqual(flow["type"], "form", flow)
+        selection = flow["data_schema"]({"lock": parent.entry_id})
+        result = await entries.flow.async_configure(flow["flow_id"], selection)
+        self.assertEqual(result["type"], "create_entry", result)
+        entry = result["result"]
+        await hass.async_block_till_done()
+        self.assertEqual(
+            entry.state, config_entries.ConfigEntryState.LOADED, entry.reason
+        )
+        registry = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        ids = {e.translation_key: e.entity_id for e in registry}
+        self.assertEqual(
+            set(ids),
+            {
+                "last_operation",
+                "last_unlock",
+                "last_unlock_method",
+                "history_status",
+                "read_history",
+                "find_older_ids",
+            },
+        )
+
+        async def configure(choice):
+            form = await entries.options.async_init(entry.entry_id)
+            self.assertEqual(form["type"], "form")
+            fields = probatio.to_field_list(
+                form["data_schema"], custom_serializer=cv.custom_serializer
+            )
+            listing = fields[0]["selector"]["select"]
+            self.assertEqual(listing["mode"], "list")
+            choices = listing["options"]
+            self.assertEqual(
+                choices[-1], {"value": "match", "label": "Match names from app history"}
+            )
+            self.assertEqual(
+                {v["value"] for v in choices[:-1]}, set(entry.runtime_data.seen)
+            )
+            for item in choices[:-1]:
+                key = item["value"]
+                self.assertIn(key, item["label"])
+                self.assertIn(local_minute(entry.runtime_data.seen[key]), item["label"])
+                self.assertIn(
+                    entry.options.get("names", {}).get(key, "Unassigned"), item["label"]
+                )
+            return await entries.options.async_configure(
+                form["flow_id"], form["data_schema"]({"credential": choice})
+            )
+
+        async def press():
+            await hass.services.async_call(
+                "button", "press", {"entity_id": ids["read_history"]}, blocking=True
+            )
+
+        refreshed = asyncio.Event()
+        unsubscribe = entry.runtime_data.async_add_listener(refreshed.set)
+        await hass.async_start()
+        await asyncio.wait_for(refreshed.wait(), timeout=4)
+
+        def state(key):
+            return hass.states.get(ids[key])
+
+        self.assertEqual(state("last_unlock").state, "43/face/0")
+        self.assertEqual(state("last_unlock_method").state, "face")
+        self.assertEqual(state("history_status").state, "ready")
+        options = await configure("43/face/0")
+        self.assertEqual(options["type"], "form", options)
+        for unsafe in ("000000", "Guest 00-00", "[Guest](https://example.org)"):
+            invalid = await entries.options.async_configure(
+                options["flow_id"], options["data_schema"]({"name": unsafe})
+            )
+            self.assertEqual(invalid["errors"]["base"], "invalid_name")
+            self.assertFalse(entry.options.get("names"))
+        await entries.options.async_configure(
+            options["flow_id"],
+            options["data_schema"]({"name": "Alex"}),
+        )
+        await hass.async_block_till_done()
+        self.assertEqual(state("last_unlock").state, "Alex")
+        self.assertEqual(send.await_count, 3)
+        self.assertEqual(state("last_operation").state, "unlock · Alex (face)")
+        send.side_effect = [b"\1", b"\1" + row()]
+        await press()
+        self.assertEqual(send.await_count, 5)
+        send.side_effect = [
+            b"\1",
+            b"\1" + row(source=16, flags=0, seconds=10),
+            b"\1" + row(),
+        ]
+        refreshed.clear()
+        hass.states.async_set(lock.entity_id, "unlocked")
+        await hass.async_block_till_done()
+        self.assertIsNotNone(entry.runtime_data.cancel_timer)
+        await asyncio.wait_for(refreshed.wait(), timeout=8)
+        unsubscribe()
+        self.assertEqual(state("last_operation").attributes["method"], "manual")
+        self.assertEqual(len(state("last_operation").attributes["recent"]), 2)
+        self.assertEqual(state("last_unlock").state, "Alex")
+        card = yaml.safe_load((ROOT / "examples/history-card.yaml").read_text())
+        template = (
+            card["content"]
+            .replace("sensor.front_door_access_last_operation", ids["last_operation"])
+            .replace("sensor.front_door_access_history_status", ids["history_status"])
+        )
+        rendered = Template(template, hass).async_render(strict=True)
+        self.assertIn("Face | Alex", rendered)
+        self.assertIn("Lock | Manual", rendered)
+        self.assertNotIn("out of date", rendered)
+        send.side_effect = TimeoutError("secret")
+        await entry.runtime_data.async_refresh()
+        self.assertEqual(state("history_status").state, "error")
+        self.assertNotIn("secret", str(state("history_status").attributes))
+        self.assertEqual(state("last_unlock").state, "Alex")
+        self.assertIn("out of date", Template(template, hass).async_render(strict=True))
+        options = await configure("43/face/0")
+        await entries.options.async_configure(options["flow_id"], {"name": ""})
+        await hass.async_block_till_done()
+        self.assertEqual(state("last_unlock").state, "43/face/0")
+        # An Ultra that does not pull the latch emits type 2 with zero flags,
+        # followed by an automatic relock. Reproduce the observed order.
+        batch = []
+        for index, (source, payload) in enumerate(
+            [
+                (15, "2b010b010000"),
+                (15, "2b030a000000"),
+                (22, "000000000000"),
+                (15, "2b030a000000"),
+                (22, "000000000000"),
+            ]
+        ):
+            offset = 1000 - index * 100
+            batch.extend(
+                [
+                    row("000000000000", source=18, flags=0, seconds=offset),
+                    row(payload, kind=2, source=source, flags=0, seconds=offset - 20),
+                ]
+            )
+        send.side_effect = [b"\1", *(b"\1" + record for record in batch), END]
+        await press()
+        self.assertEqual(state("last_operation").state, "lock · auto_lock")
+        self.assertEqual(state("last_unlock").state, "43/pin/11")
+        self.assertEqual(state("last_unlock_method").state, "pin")
+        recent = state("last_operation").attributes["recent"]
+        self.assertEqual(
+            [r["method"] for r in recent if r["action"] == "unlock"],
+            ["pin", "fingerprint", "lock_button", "fingerprint", "lock_button"],
+        )
+        self.assertIsNone(recent[5]["person"])
+        options = await configure("43/pin/11")
+        await entries.options.async_configure(
+            options["flow_id"],
+            options["data_schema"]({"name": "Sam"}),
+        )
+        await hass.async_block_till_done()
+        self.assertEqual(state("last_unlock").state, "Sam")
+        self.assertEqual(state("last_unlock_method").state, "pin")
+        self.assertIn("PIN | Sam", Template(template, hass).async_render(strict=True))
+        # Only the longer manual scan can reach this palm slot. The existing
+        # head must not stop the scan or the subsequent short refresh.
+        earlier = row("2b0800000000", kind=2, flags=0, seconds=-100)
+        nfc = row("2b0203000000", kind=2, flags=0, seconds=-80)
+        records = batch + [row(kind=3, seconds=-i) for i in range(44)] + [nfc, earlier]
+        send.side_effect = [b"\1", *(b"\1" + r for r in records), END]
+        await hass.services.async_call(
+            "button", "press", {"entity_id": ids["find_older_ids"]}, blocking=True
+        )
+        history = entry.runtime_data
+        await history.scan_task
+        self.assertEqual(state("history_status").attributes["scan_records"], 56)
+        self.assertEqual(state("history_status").attributes["known_ids"], 5)
+        self.assertEqual(state("history_status").attributes["record_count"], 40)
+        self.assertEqual(state("last_unlock").state, "Sam")
+        options = await configure("match")
+        first, palm = history.scan_events[1], history.scan_events[-1]
+        rows = (
+            f"{local_minute(first['timestamp'])} pin Existing label\n"
+            f"{local_minute(palm['timestamp'])} palm_vein New label"
+        )
+        review = await entries.options.async_configure(
+            options["flow_id"], options["data_schema"]({"rows": rows})
+        )
+        self.assertEqual(review["step_id"], "review")
+        self.assertEqual(review["description_placeholders"]["skipped"], "1")
+        self.assertEqual(entry.options["names"], {"43/pin/11": "Sam"})
+        self.assertEqual(review["data_schema"]({}), {"apply": ["43/palm_vein/0"]})
+        await entries.options.async_configure(
+            review["flow_id"], review["data_schema"]({})
+        )
+        self.assertEqual(
+            entry.options["names"], {"43/pin/11": "Sam", "43/palm_vein/0": "New label"}
+        )
+        send.side_effect = [b"\1", b"\1" + records[0]]
+        await press()
+        self.assertTrue(await entries.async_reload(entry.entry_id))
+        self.assertEqual(len(entry.runtime_data.seen), 5)
+        self.assertIn("43/palm_vein/0", entry.runtime_data.seen)
+        options = await configure("43/palm_vein/0")
+        self.assertEqual(
+            options["description_placeholders"]["credential"], "43/palm_vein/0"
+        )
+        await entries.options.async_configure(
+            options["flow_id"],
+            options["data_schema"]({"name": "Taylor"}),
+        )
+        self.assertEqual(
+            entry.options["names"], {"43/pin/11": "Sam", "43/palm_vein/0": "Taylor"}
+        )
+        # The signed-in Mac supplies time, method and label only once.
+        self.assertEqual(state("history_status").attributes["unassigned_ids"], 3)
+        new_read = [
+            row(seconds=2400),
+            row("2b030a000000", seconds=2200),
+            row("2b010b010000", seconds=2000),
+        ]
+        send.side_effect = [b"\1", *(b"\1" + r for r in new_read), END]
+        await press()
+        history = entry.runtime_data
+        rows = [f"SWITCHBOT-LOGS/1 {dt_util.DEFAULT_TIME_ZONE}"]
+        for event, name in zip(history.events, ("Casey", "Lou", "Renamed")):
+            rows.append(f"{local_minute(event['timestamp'])} {event['method']} {name}")
+        options = await configure("match")
+        review = await entries.options.async_configure(
+            options["flow_id"], options["data_schema"]({"rows": "\n".join(rows)})
+        )
+        self.assertEqual(review["step_id"], "review")
+        self.assertEqual(
+            set(review["data_schema"]({})["apply"]), {"43/face/0", "43/fingerprint/10"}
+        )
+        self.assertEqual(state("last_unlock").state, "43/face/0")
+        self.assertTrue(state("last_unlock").attributes["needs_name"])
+        await entries.options.async_configure(
+            review["flow_id"], review["data_schema"]({})
+        )
+        await hass.async_block_till_done()
+        self.assertEqual(state("last_unlock").state, "Casey")
+        self.assertEqual(entry.options["names"]["43/pin/11"], "Sam")
+        self.assertEqual(state("history_status").attributes["unassigned_ids"], 1)
+        self.assertFalse(state("last_unlock").attributes["needs_name"])
+
+        # Running again offers only the changed PIN, unchecked until approved.
+        async def repeat_import(block):
+            form = await configure("match")
+            return await entries.options.async_configure(
+                form["flow_id"], form["data_schema"]({"rows": block})
+            )
+
+        block = "\n".join(rows)
+        bad_zone = await repeat_import(
+            block.replace(str(dt_util.DEFAULT_TIME_ZONE), "Other/Zone", 1)
+        )
+        self.assertEqual(bad_zone["errors"]["base"], "invalid_zone")
+        review = await repeat_import(block)
+        self.assertEqual(review["data_schema"]({})["apply"], [])
+        await entries.options.async_configure(
+            review["flow_id"], review["data_schema"]({"apply": ["43/pin/11"]})
+        )
+        await hass.async_block_till_done()
+        self.assertEqual(entry.options["names"]["43/pin/11"], "Renamed")
+        self.assertEqual((await repeat_import(block))["reason"], "unchanged")
+        self.assertTrue(await entries.async_reload(entry.entry_id))
+        send.side_effect = [b"\1", b"\1" + row("2b030a000000", seconds=2600), END]
+        await press()
+        self.assertEqual(state("last_unlock").state, "Lou")
+        send.side_effect = [b"\1", b"\1" + row("2b0607000000", seconds=2700), END]
+        await press()
+        self.assertEqual(state("last_unlock").state, "43/face/7")
+        self.assertTrue(state("last_unlock").attributes["needs_name"])
+        self.assertEqual(state("history_status").attributes["unassigned_ids"], 2)
+        # Removing one label must not drop another slot's import metadata.
+        form = await configure("43/face/0")
+        await entries.options.async_configure(form["flow_id"], {"name": ""})
+        self.assertNotIn("43/face/0", entry.options["imported"])
+        self.assertIn("43/fingerprint/10", entry.options["imported"])
+        self.assertTrue(await entries.async_unload(entry.entry_id))
+
+    def test_wrong_parent_never_receives_bluetooth_requests(self):
+        from custom_components.switchbot_access import AccessHistory
+        from custom_components.switchbot_access.history import HistoryError
+
+        device = SimpleNamespace(_send_command=AsyncMock())
+        for domain, model in [("switchbot", "keypad_vision"), ("other", "lock_ultra")]:
+            parent = SimpleNamespace(
+                state=config_entries.ConfigEntryState.LOADED,
+                domain=domain,
+                data={"sensor_type": model},
+                runtime_data=SimpleNamespace(device=device),
+            )
+            instance = SimpleNamespace(
+                hass=SimpleNamespace(
+                    config_entries=SimpleNamespace(async_get_entry=lambda _: parent)
+                ),
+                entry=SimpleNamespace(data={"lock": "test"}),
+            )
+            with self.assertRaises(HistoryError):
+                AccessHistory._sender(instance)

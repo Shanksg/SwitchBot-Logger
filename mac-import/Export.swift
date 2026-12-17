@@ -1,0 +1,29 @@
+import AppKit
+
+enum ExportError: Error {
+    case empty, changed, clipboard
+}
+
+// Transfer only named app rows. HA is the sole source of Bluetooth IDs.
+func makeExport(_ page: [String], today: Date) throws -> String {
+    let names = try parseLog(page, today: today)
+    let rows = names.map { key, name in
+        return "\(key.day) \(key.clock) \(key.method) \(name)"
+    }.sorted(by: >)
+    guard !rows.isEmpty, rows.count <= 500 else { throw ExportError.empty }
+    return (["SWITCHBOT-LOGS/1 " + TimeZone.current.identifier] + rows).joined(separator: "\n")
+}
+
+func copyLogExport() throws {
+    let text = try makeExport(readLogView(), today: Date())
+    Thread.sleep(forTimeInterval: 1)
+    guard try makeExport(readLogView(), today: Date()) == text else { throw ExportError.changed }
+    let board = NSPasteboard.general
+    board.prepareForNewContents(with: .currentHostOnly)
+    guard board.setString(text, forType: .string) else { throw ExportError.clipboard }
+    let version = board.changeCount
+    print("Copied \(text.split(separator: "\n").count - 1) named events. Paste into Match names from app history on this Mac.")
+    print("After pasting, press Return to clear this copy. A newer clipboard item will be left alone.")
+    _ = readLine()
+    if board.changeCount == version { board.clearContents() }
+}

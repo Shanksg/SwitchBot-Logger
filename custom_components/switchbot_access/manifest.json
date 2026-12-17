@@ -1,0 +1,17 @@
+{
+  "domain": "switchbot_access",
+  "name": "SwitchBot Access History",
+  "codeowners": [
+    "@Shanksg"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "switchbot"
+  ],
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "version": "0.3.1",
+  "documentation": "https://github.com/Shanksg/SwitchBot-Logger",
+  "issue_tracker": "https://github.com/Shanksg/SwitchBot-Logger/issues"
+}

@@ -1,0 +1,85 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Read Lock Ultra history",
+        "description": "Choose the lock already configured in SwitchBot Bluetooth. History and your labels will be visible in Home Assistant.",
+        "data": {
+          "lock": "Lock"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This lock already has access history.",
+      "no_lock": "Add a Lock Ultra to SwitchBot Bluetooth and enable its lock entity first."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Keypad credentials ({count})",
+        "description": "Choose an ID to edit its name. Times show the last observed use in Home Assistant local time. Choose the final option to match multiple names.",
+        "data": {
+          "credential": "ID · name · last used"
+        }
+      },
+      "manual": {
+        "title": "Name a keypad credential",
+        "description": "Editing **{credential}**. Leave the name blank to remove the label. Never enter a PIN.",
+        "data": {
+          "name": "Display name"
+        }
+      },
+      "match": {
+        "title": "Match names from app history",
+        "description": "Use the same lock and time zone on the Mac and in Home Assistant. Close SwitchBot after copying. For older unlocks, run Find older IDs and wait for History status to show ready. Paste the whole Mac export including its first line. Never paste actual PINs.",
+        "data": {
+          "rows": "SwitchBot log export or dated display name rows"
+        }
+      },
+      "review": {
+        "title": "Check proposed labels",
+        "description": "Check the lock and the proposed names. New labels are selected. Select a replacement only if you recognize the change. Future unlocks with that same slot will use its saved name, even if the slot is reused. Skipped rows or conflicts · {skipped}.",
+        "data": {
+          "apply": "Labels to save"
+        }
+      }
+    },
+    "abort": {
+      "no_credentials": "No IDs found yet. Press Find older IDs on the access device and check History status.",
+      "scanning": "Wait for Find older IDs to finish, then reopen Configure.",
+      "unchanged": "All matched IDs already have these names. Other IDs may still need a more recent app log or a longer history scan.",
+      "history_changed": "The lock history changed during review. Check the latest unlock in Logs and repeat the import."
+    },
+    "error": {
+      "invalid_rows": "Use the full Mac export or up to 500 YYYY-MM-DD HH:MM method name rows. Use plain display labels of 1–60 characters with a letter and fewer than four digits. Never include PINs.",
+      "no_matches": "No unique matches. Check the lock and time zone. Load each ID’s latest unlock in the app, run Find older IDs and retry.",
+      "invalid_zone": "The export and Home Assistant use different time zones. Set the same time zone on the Mac and in Home Assistant, then export again.",
+      "invalid_name": "Use a plain display label with at least one letter and fewer than four digits. Do not enter a PIN, link or markup."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_operation": {
+        "name": "Last operation"
+      },
+      "last_unlock": {
+        "name": "Last unlock"
+      },
+      "last_unlock_method": {
+        "name": "Last unlock method"
+      },
+      "history_status": {
+        "name": "History status"
+      }
+    },
+    "button": {
+      "read_history": {
+        "name": "Read history"
+      },
+      "find_older_ids": {
+        "name": "Find older IDs"
+      }
+    }
+  }
+}

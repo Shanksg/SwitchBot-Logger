@@ -1,0 +1,25 @@
+type: markdown
+title: Door activity
+content: |-
+  {% set log = 'sensor.front_door_access_last_operation' %}
+  {% set status = 'sensor.front_door_access_history_status' %}
+  {% if not is_state(status, 'ready') %}
+  **History may be out of date.** {{ state_attr(status, 'error') or 'Check History status.' }}
+
+  {% endif %}
+  {% set missing = state_attr(status, 'unassigned_ids') | int(0) %}
+  {% if missing %}
+  **Observed IDs without names** · {{ missing }}
+  Open SwitchBot Access History → Configure to review them.
+
+  {% endif %}
+  {% set entries = state_attr(log, 'recent') or [] %}
+  {% if entries %}
+  | Local time | Action | Method | Who |
+  | :--- | :--- | :--- | :--- |
+  {% for e in entries -%}
+  | {{ as_local(as_datetime(e.timestamp)).strftime('%d %b %H:%M:%S') }} | {{ e.action | replace('_', ' ') | capitalize }} | {{ e.method | replace('_', ' ') | upper if e.method in ['pin', 'nfc'] else e.method | replace('_', ' ') | capitalize }} | {{ (e.person or e.credential or '—') | replace('|', ' ') | e }} |
+  {% endfor %}
+  {% else %}
+  No recent operations. Press **Read history** on the access device.
+  {% endif %}

@@ -54,3 +54,17 @@ __pycache__/
 .pytest_cache/
 dist/
 build/
+
+# Keep private import samples and local builds out of distributable paths.
+/mac-import/*
+!/mac-import/*.swift
+!/mac-import/import.command
+/custom_components/switchbot_access/*
+!/custom_components/switchbot_access/*.py
+!/custom_components/switchbot_access/manifest.json
+!/custom_components/switchbot_access/translations/
+!/custom_components/switchbot_access/brand/
+/custom_components/switchbot_access/translations/*
+!/custom_components/switchbot_access/translations/*.json
+/custom_components/switchbot_access/brand/*
+!/custom_components/switchbot_access/brand/*.png
