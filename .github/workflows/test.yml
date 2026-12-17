@@ -7,6 +7,10 @@ on:
     branches: [main]
     tags: ['v*']
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -45,8 +49,8 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m pip install -r requirements-test.txt ruff==0.14.3
-      - run: ruff check custom_components tests scripts
-      - run: ruff format --check custom_components tests scripts
+      - run: ruff check --no-respect-gitignore custom_components tests scripts
+      - run: ruff format --check --no-respect-gitignore custom_components tests scripts
       - run: python -m unittest discover -s tests -v
       - name: Verify the install archive
         if: runner.os == 'Linux'
@@ -75,7 +79,7 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     needs: [secrets, test]
     permissions:
-      contents: write
+      contents: write # Create the GitHub release and upload the verified ZIP and checksum.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
