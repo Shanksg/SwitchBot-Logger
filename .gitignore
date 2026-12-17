@@ -68,3 +68,7 @@ build/
 !/custom_components/switchbot_access/translations/*.json
 /custom_components/switchbot_access/brand/*
 !/custom_components/switchbot_access/brand/*.png
+
+!/scripts/
+/scripts/*
+!/scripts/package_release.py
