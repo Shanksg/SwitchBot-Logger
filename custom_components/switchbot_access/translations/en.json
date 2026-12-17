@@ -18,7 +18,7 @@
     "step": {
       "init": {
         "title": "Keypad credentials ({count})",
-        "description": "Choose an ID to edit its name. Times show the last observed use in Home Assistant local time. Choose the final option to match multiple names.",
+        "description": "Learn a name during an unlock, manage optional PIN sync, edit a saved ID or match dated rows. Times use your Home Assistant time zone.",
         "data": {
           "credential": "ID · name · last used"
         }
@@ -32,7 +32,7 @@
       },
       "match": {
         "title": "Match names from app history",
-        "description": "Use the same lock and time zone on the Mac and in Home Assistant. Close SwitchBot after copying. For older unlocks, run Find older IDs and wait for History status to show ready. Paste the whole Mac export including its first line. Never paste actual PINs.",
+        "description": "Paste dated rows for this lock in Home Assistant local time or a saved SWITCHBOT-LOGS/1 block. Run Find older IDs first if needed. Never paste PINs.",
         "data": {
           "rows": "SwitchBot log export or dated display name rows"
         }
@@ -43,19 +43,65 @@
         "data": {
           "apply": "Labels to save"
         }
+      },
+      "learn": {
+        "title": "Learn next unlock",
+        "description": "Choose a method and select or type a display name. Wait for the next screen before using the keypad. This only labels an existing credential in Home Assistant. Never type a PIN.",
+        "data": {
+          "name": "Display name",
+          "method": "Unlock method"
+        }
+      },
+      "detect": {
+        "title": "Ready for one unlock",
+        "description": "Use the selected {method} credential once within two minutes. Wait a few seconds, then submit to check the lock history. You will review the match before saving."
+      },
+      "confirm_learn": {
+        "title": "Confirm the detected unlock",
+        "description": "Check the slot, time and name. Only confirm if this was your expected unlock. A new name replaces the current label for future unlocks and stops PIN sync for this slot.",
+        "data": {
+          "confirm": "Save this match?"
+        }
+      },
+      "pins": {
+        "title": "Set up PIN sync",
+        "description": "Optional. Home Assistant will request the SwitchBot device list now. Only approved PIN slots can sync. If you confirm, Home Assistant will store the developer token and secret in its configuration and they may appear in backups. Never enter a door PIN or password.",
+        "data": {
+          "token": "Developer token",
+          "secret": "Developer secret"
+        }
+      },
+      "follow": {
+        "title": "Choose PIN names to sync",
+        "description": "Keypad Vision ending in {pad}. Verify each match. An API ID can differ from a Bluetooth slot. Select all slots you want to follow. Submitting saves the selected names and developer credentials. Sync PIN names will update these slots on demand, even if reassigned. An empty selection cancels.",
+        "data": {
+          "apply": "Slots to follow"
+        }
+      },
+      "disconnect": {
+        "title": "Disconnect PIN sync",
+        "description": "Submit to remove the saved developer credentials and stop following all PIN slots. Your labels will stay in Home Assistant."
       }
     },
     "abort": {
       "no_credentials": "No IDs found yet. Press Find older IDs on the access device and check History status.",
       "scanning": "Wait for Find older IDs to finish, then reopen Configure.",
       "unchanged": "All matched IDs already have these names. Other IDs may still need a more recent app log or a longer history scan.",
-      "history_changed": "History changed or a scan did not finish. Run Find older IDs, wait for ready, then repeat the import."
+      "history_changed": "History changed or a scan did not finish. Run Find older IDs, wait for ready, then repeat the import.",
+      "cancelled": "No changes saved.",
+      "learn_ambiguous": "Could not verify a single new unlock with this method. Check the lock clock and try again with only one unlock.",
+      "learn_failed": "Could not read Bluetooth history. Wait for History status to show ready and try again.",
+      "learn_expired": "The learning window expired. Start again.",
+      "sync_failed": "Could not read the SwitchBot device list. Check the developer credentials and network connection.",
+      "sync_pair": "Sync needs one observed keypad number and a single matching Keypad Vision paired with this lock. Check the pairing and wait for scans to finish.",
+      "sync_empty": "No unambiguous PIN names matched observed slots. Try Find older IDs or use Learn next unlock."
     },
     "error": {
-      "invalid_rows": "Use the full Mac export or up to 500 YYYY-MM-DD HH:MM method name rows. Use plain display labels of 1–60 characters with a letter and fewer than four digits. Never include PINs.",
+      "invalid_rows": "Use a saved log block or up to 500 YYYY-MM-DD HH:MM method name rows. Use plain display labels of 1–60 characters with a letter and fewer than four digits. Never include PINs.",
       "no_matches": "No unique matches. Check the lock and time zone. Load each ID’s latest unlock in the app, run Find older IDs and retry.",
-      "invalid_zone": "The export and Home Assistant use different time zones. Set the same time zone on the Mac and in Home Assistant, then export again.",
-      "invalid_name": "Use a plain display label with at least one letter and fewer than four digits. Do not enter a PIN, link or markup."
+      "invalid_zone": "Use a log block with the same time zone as Home Assistant.",
+      "invalid_name": "Use a plain display label with at least one letter and fewer than four digits. Do not enter a PIN, link or markup.",
+      "learn_wait": "No completed unlock yet. Wait a few seconds and submit again without unlocking twice."
     }
   },
   "entity": {
@@ -79,6 +125,9 @@
       },
       "find_older_ids": {
         "name": "Find older IDs"
+      },
+      "sync_pins": {
+        "name": "Sync PIN names"
       }
     }
   }

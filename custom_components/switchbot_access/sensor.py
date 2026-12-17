@@ -71,6 +71,9 @@ class AccessSensor(CoordinatorEntity, SensorEntity):
 
         if self.key == "history_status":
             return {
+                "pin_sync": self.coordinator.pin_result
+                if self.coordinator.entry.data.get("pin_sync")
+                else None,
                 "last_success": self.coordinator.last_read,
                 "error": self.coordinator.error or self.coordinator.scan_error,
                 "scan_records": self.coordinator.scan_records,

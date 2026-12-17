@@ -2,7 +2,7 @@
 
 **SwitchBot Access History** reads a SwitchBot Lock Ultra’s event log over Bluetooth. View the last unlock, its method and recent door activity even after the lock relocks. The integration can label a known keypad slot on later unlocks without the SwitchBot app running.
 
-This is an independent, experimental project. It sends only history cursor and read requests. It has no lock controls. Use the history as a convenience display. A named credential cannot establish who entered, and a stale reading could be misleading. Keep this data out of access decisions and alarm controls.
+This is an independent, experimental project. It reads local history and can optionally request PIN names from the SwitchBot public API. It has no lock controls. Use the history as a convenience display. A named credential cannot establish who entered, and a stale reading could be misleading. Keep this data out of access decisions and alarm controls.
 
 ## What you need
 
@@ -10,7 +10,7 @@ This is an independent, experimental project. It sends only history cursor and r
 - **Lock Ultra** configured in SwitchBot Bluetooth with an enabled, working lock entity. Cloud or Matter alone cannot provide this connection. Other lock models, including Ultra Max, are outside the tested scope.
 - **A local Bluetooth adapter or proxy that can make active connections** within range. Receiving advertisements alone is insufficient. For local discovery enable active scanning, or use SwitchBot account discovery if the scanner is passive. A proxy must also have a free connection slot.
 - **Optional keypad** paired with the lock for keypad unlock methods. Development used Keypad Vision. No additional Home Assistant keypad entry is needed to read the lock history.
-- **One custom integration** from this repo. No additional custom probe, Python package, developer token, SwitchBot hub or Mac is required for ordinary use. The optional Mac helper only assists with importing display names.
+- **One custom integration** from this repo. No additional custom probe, Python package, developer token, SwitchBot hub or Mac is required for ordinary use. Only the optional PIN sync needs a SwitchBot developer token, secret and internet access.
 
 ## Setup
 
@@ -30,6 +30,7 @@ For upgrades, back up Home Assistant, replace the component folder, restart and 
 | Last unlock | Latest completed unlock in the current window. Attributes include `timestamp`, `method`, `credential`, `person` and `needs_name`. |
 | Last unlock method | Method such as `pin`, `fingerprint`, `face`, `nfc`, `palm_vein` or `manual`. |
 | History status | Scan state and diagnostics including `error`, `record_count`, `scan_records`, `known_ids` and `unassigned_ids`. |
+| Sync PIN names | Refresh approved PIN names from SwitchBot once. Requires setup under **Configure**. |
 | Read history | Refresh up to 40 raw records, with a 45-second timeout. |
 | Find older IDs | Read up to 250 raw records or three minutes from the newest record. Use sparingly to conserve battery. |
 
@@ -39,33 +40,42 @@ The integration reads at startup and about five seconds after a relevant lock st
 
 ## How names work
 
-Bluetooth history gives a keypad identifier, method and slot. For example, `43/face/0` means keypad 43 and face slot zero. A PIN slot is an index. **This integration cannot download a complete enrollment list or automatically synchronize name changes.** It learns IDs only after use. Different credentials can share a label.
+Home Assistant receives the keypad number, method and slot after a credential is used. For example, `43/face/0` means keypad 43 and face slot zero. A PIN slot is an index. The Bluetooth events contain no display names. The [Keypad Vision API](https://github.com/OpenWonderLabs/SwitchBotAPI/blob/main/devices/locks-security/keypad-vision.md) exposes a passcode list. We found no fingerprint or face labels there. Existing names survive an upgrade. No helper application, clipboard or background sync is required.
 
-**Home Assistant only.** Run **Find older IDs**, wait for `ready`, then choose **Configure** on the integration entry. Select an ID and save a plain display name. Leave it blank to clear it. Manual edits replace any imported history mapping for that slot. For a batch, choose **Match names from app history** and paste one dated line per unlock, for example `2025-01-02 14:35 fingerprint Guest`. This mode skips existing names and conflicting matches. Use labels of 1–60 characters with at least one letter and fewer than four digits. Never use PINs, passwords, links or markup.
+### Learn next unlock locally
 
-**Optional Mac import.** This uses the official SwitchBot app’s visible English Logs view and macOS Accessibility. It requires a Mac able to run the signed-in app, Xcode Command Line Tools, a 24-hour clock and the same time zone identifier as Home Assistant. Skip this method if you prefer to avoid Accessibility access.
+1. Open **Settings → Devices & services → SwitchBot Access History → Configure** for this lock. Select **Learn next unlock**, choose face, fingerprint or PIN, and select a Home Assistant person or type a display name. This copies just the label. Never type your door code into Home Assistant.
+2. Wait for **Ready for one unlock**. Use that already enrolled credential once at the keypad within two minutes. Wait a few seconds, then submit in Home Assistant. If the event hasn't arrived yet, submit again within the window without unlocking twice.
+3. Check the detected ID, local time and name before confirming. A failed read, wrong method, ambiguous unlock or expired window leaves names unchanged. The integration never enrolls credentials or sends an unlock command.
+4. The matched event and future uses of that slot carry the name. Repeat when adding or renaming a credential. Another person could use the keypad during learning, so check the event carefully.
 
-1. In the Mac app, open **Lock Ultra → Logs** for the same door. Scroll back to load the most recent use of each credential. Return to the top and wait for loading to finish. The helper recognizes English date headings within the last 30 days.
-2. From the source folder run `zsh mac-import/import.command`. The script builds the helper locally. If needed, review **System Settings → Privacy & Security → Accessibility** for the terminal or helper. Revoke the permission after import if no longer needed.
-3. Press Return to read twice and copy matching PIN, fingerprint and face events. This replaces the local clipboard with private times, methods and display labels. Clipboard managers can keep copies. Leave Terminal open and close SwitchBot to free the Bluetooth connection.
-4. In Home Assistant on the same Mac, run **Find older IDs** and wait for `ready`. Open **Configure → Match names from app history** and paste the whole block, including its header. Press Return in Terminal after pasting. The helper also attempts to clear its unchanged copy after five minutes or an interrupt. If it is force-quit, clear the clipboard yourself.
-5. Review the proposed matches before saving. The app view lacks a lock ID. Check the selected door carefully. Each match needs one successful unlock on each side for the same local minute and method, including the latest observed use of that ID. Ambiguous minutes are skipped. New matches start selected and replacements require explicit selection.
+### Optional on-demand PIN sync
 
-After import the Mac can stay off. A newly used ID appears without a name. Repeat the import or set a label manually. For a rename, wait for the next use and review the replacement. Earlier matched events can keep their old labels. **Clear a deleted credential’s label before reusing the slot.** A reused slot may otherwise show the previous name. Labels remain local to Home Assistant.
+1. Use **Find older IDs** if needed and wait for **History status** to show `ready`. Sync supports a single observed keypad number and a single Keypad Vision linked to this Lock Ultra in the public inventory.
+2. Under **Configure → Set up or change PIN sync**, enter the [SwitchBot developer token and secret](https://github.com/OpenWonderLabs/SwitchBotAPI#authentication). Home Assistant makes a signed read of `https://api.switch-bot.com/v1.1/devices` to preview the matches. Verify the keypad and each proposed name. Numeric API IDs can differ from Bluetooth slots.
+3. Select **all** slots you want to follow, then submit to save the selection and credentials. An empty selection cancels. Home Assistant stores the token and secret in its config entry, which may be readable in configuration files and backups. Treat these as full account API credentials. Never paste them into templates or issue reports.
+4. Press **Sync PIN names** on the access device after a rename. Each press requests the list once and updates only approved slots for the same keypad and lock. There is no scheduled or startup cloud request. The `pin_sync` attribute on **History status** shows the last button result since restart. Missing or conflicting IDs keep their labels. To include a newly observed slot, repeat the selection in Configure.
+5. New PIN labels apply to future events. Use **Configure → Disconnect PIN sync** to remove the stored credentials and retain all names. Choose this before replacing or rotating credentials. Earlier backups may still contain the old keys.
+
+### Edit or import labels
+
+Under **Configure**, select an ID and save a plain display name. Leave it blank to clear it. Manual edits reset the slot's imported history. Manual edits, learning and accepted imports stop PIN sync for the affected slot. **Clear labels before reusing slots.** A slot can be reassigned and a label cannot prove identity. Use labels of 1–60 characters with at least one letter and fewer than four digits. Never include PINs, passwords, links or markup.
+
+**Match names from app history** still accepts previously saved `SWITCHBOT-LOGS/1` blocks in the Home Assistant time zone or plain dated rows like `2025-01-02 14:35 fingerprint Guest`. Run **Find older IDs** first. Use the correct door. Plain rows skip existing names. A versioned block needs the latest use of each slot and a unique event in the same minute with the same method. Review the suggestions before saving. Old events without evidence can remain unnamed.
 
 ## Troubleshooting and privacy
 
 - **No lock offered** — check the model, built-in integration, enabled entity and whether this lock already has an entry. Reload Access History if you renamed the lock entity.
 - **Timeout, refused read or incomplete scan** — check range and proxy connections, close competing app views and retry once. The last successful history can remain visible on failure. A partial long scan may still add observed IDs. Repeat the long scan successfully before matching names.
 - **Missing names** — check time zones, the most recent use and the available history window. Run the long scan again after a reload if you need older matches. The count includes inactive and deleted slots. A newer uncertain unlock report can block an older name match until the next confirmed use. If history changes during review, refresh the log and start the import again.
-- **Privacy** — users with entity access can see times, labels and slot IDs. Home Assistant stores the latest observed time per ID and saves labels and up to 250 matched event times and labels per imported ID in entry options. The recent list is excluded from Recorder, but other states, attributes, logs and backups may retain personal data. Protect access to Home Assistant and backups.
+- **Privacy** — users with entity access can see times, labels and slot IDs. Home Assistant stores the latest observed time per ID and saves labels and up to 250 matched event times and labels per renamed or imported ID in entry options. The recent list is excluded from Recorder, but other states, attributes, logs and backups may retain personal data. Protect access to Home Assistant and backups.
 - **Reporting problems** — include Core and firmware versions, the status error and method. Remove names, timestamps, addresses, IDs, PINs, keys and account information. Never post raw logs, screenshots of access history, exports or diagnostics without reviewing and redacting them.
 
 ## Verification and releases
 
-[GitHub Actions](https://github.com/Shanksg/SwitchBot-Logger/actions) runs a redacted Gitleaks scan of fetched Git history, linting and tests on pull requests to main, pushes to main and version tags. Linux builds the install ZIP. macOS also compiles and tests the optional Swift importer. The release job is skipped for pull requests and branch pushes.
+[GitHub Actions](https://github.com/Shanksg/SwitchBot-Logger/actions) runs a redacted Gitleaks scan of fetched Git history, linting and tests on pull requests to main, pushes to main and version tags. Linux builds the install ZIP. The release job is skipped for pull requests and branch pushes.
 
-For a manual install, download `switchbot-access-X.Y.Z.zip` and `SHA256SUMS` from the same [release](https://github.com/Shanksg/SwitchBot-Logger/releases). Run `shasum -a 256 -c SHA256SUMS` in the download folder before extracting. The install archive contains only the integration. Download the source archive separately if you want the Mac helper.
+For a manual install, download `switchbot-access-X.Y.Z.zip` and `SHA256SUMS` from the same [release](https://github.com/Shanksg/SwitchBot-Logger/releases). Run `shasum -a 256 -c SHA256SUMS` in the download folder before extracting. The install archive contains only the integration.
 
 For maintainers, the entity IDs, state meanings, supported attributes and import format are the compatibility surface. While the project is at 0.x, use a patch increment for fixes and a minor increment for new features or breaking changes. Document breaking changes. From 1.0.0 onward, use major for incompatible changes, minor for compatible features and patch for compatible fixes.
 
@@ -83,6 +93,6 @@ python -m pip install -r requirements-test.txt
 python -m unittest discover -s tests -v
 ```
 
-The suite uses synthetic events and a temporary Home Assistant instance with a simulated Bluetooth transport. The Mac-only test compiles the optional helper and replays synthetic labels without reading an app or clipboard. Before deploying, verify a normal unlock, automatic relock, history refresh and name persistence after reload on your own firmware.
+The suite uses synthetic events and a temporary Home Assistant instance with a simulated Bluetooth transport. Cloud tests use simulated inventory responses. Before deploying, verify a normal unlock, automatic relock, history refresh and name persistence after reload on your own firmware.
 
 The reader relies on PySwitchbot’s private `_send_command` interface. Core updates may require changes. Protocol references include the [SwitchBot Ledger notes](https://github.com/marl1w/switchbot-ledger-ha/blob/main/docs/protocol.md), [Lock Ultra samples](https://github.com/hacker-home-chile/ha-switchbot-lock-logs/issues/3) and [another Bluetooth decoder](https://github.com/KifKick/ha-switchbot-ble/blob/main/custom_components/ha_switchbot_ble/sbble/devices/locks/lock_history.py).

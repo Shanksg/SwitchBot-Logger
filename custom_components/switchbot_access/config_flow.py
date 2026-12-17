@@ -1,11 +1,14 @@
 """Select a core lock, then label observed keypad credentials locally."""
 
+import time
+
 import probatio
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from . import DOMAIN, lock_entity
+from .sync import SyncError, apply_pins, candidates, learn_event, update_names
 from .matching import (
     EXPORT_PREFIX,
     ZoneMismatch,
@@ -70,6 +73,17 @@ def match_snapshot(history, events):
     )
 
 
+def detach_pin(options, key):
+    if key in options.get("follow_pins", []):
+        options["follow_pins"] = [k for k in options["follow_pins"] if k != key]
+
+
+def detach_sync(options, key):
+    detach_pin(options, key)
+    if key in options.get("since", {}):
+        options["since"] = {k: t for k, t in options["since"].items() if k != key}
+
+
 class NamesFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         entry = self.config_entry
@@ -80,10 +94,18 @@ class NamesFlow(config_entries.OptionsFlow):
             else {}
         )
         keys = set(entry.options.get("names", {})) | set(seen)
-        if not keys:
+        if entry.state is not config_entries.ConfigEntryState.LOADED:
             return self.async_abort(reason="no_credentials")
         if user_input is not None:
             key = user_input["credential"]
+            if key == "learn":
+                return await self.async_step_learn()
+            if key == "pins":
+                if auth := entry.data.get("pin_sync"):
+                    return await self.pin_preview(auth)
+                return await self.async_step_pins()
+            if key == "disconnect" and entry.data.get("pin_sync"):
+                return await self.async_step_disconnect()
             if key == "match":
                 return await self.async_step_match()
             if key not in keys:
@@ -93,7 +115,12 @@ class NamesFlow(config_entries.OptionsFlow):
 
         # Pass row labels in the form so even a cached frontend translation
         # bundle can display the full list of IDs without a navigation menu.
-        choices = []
+        choices = [
+            {"value": "learn", "label": "Learn next unlock"},
+            {"value": "pins", "label": "Set up or change PIN sync"},
+        ]
+        if entry.data.get("pin_sync"):
+            choices.append({"value": "disconnect", "label": "Disconnect PIN sync"})
         for key in sorted(keys, key=lambda k: (seen.get(k, ""), k), reverse=True):
             when = local_minute(seen[key]) if key in seen else "No recent use"
             label = f"{key} · {names.get(key, 'Unassigned')} · {when}"
@@ -115,6 +142,229 @@ class NamesFlow(config_entries.OptionsFlow):
             ),
         )
 
+    async def async_step_learn(self, user_input=None):
+        errors = {}
+        if self.config_entry.state is not config_entries.ConfigEntryState.LOADED:
+            return self.async_abort(reason="learn_failed")
+        if user_input is not None:
+            name = user_input["name"].strip()
+            if not valid_label(name):
+                errors["base"] = "invalid_name"
+            else:
+                history = self.config_entry.runtime_data
+                if history.scanning:
+                    return self.async_abort(reason="scanning")
+                await history.async_refresh()
+                if history.error or history.scanning:
+                    return self.async_abort(reason="learn_failed")
+                self.method = user_input["method"]
+                self.name = name
+                self.anchor = history.data[0] if history.data else None
+                self.started = int(time.time())
+                self.deadline = time.monotonic() + 120
+                self.original = dict(self.config_entry.options.get("names", {}))
+                return await self.async_step_detect()
+        suggestions = set(safe_names(self.config_entry.options).values())
+        suggestions.update(
+            state.name
+            for state in self.hass.states.async_all("person")
+            if valid_label(state.name)
+        )
+        return self.async_show_form(
+            step_id="learn",
+            errors=errors,
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("method"): probatio.In(
+                        {"face": "Face", "fingerprint": "Fingerprint", "pin": "PIN"}
+                    ),
+                    probatio.Required("name"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=sorted(suggestions),
+                            custom_value=True,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    )
+                    if suggestions
+                    else probatio.All(str, probatio.Length(max=60)),
+                }
+            ),
+        )
+
+    async def async_step_detect(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            if time.monotonic() > self.deadline:
+                return self.async_abort(reason="learn_expired")
+            entry = self.config_entry
+            if (
+                entry.state is not config_entries.ConfigEntryState.LOADED
+                or entry.runtime_data.scanning
+            ):
+                return self.async_abort(reason="learn_failed")
+            history = entry.runtime_data
+            await history.async_refresh()
+            if history.error or history.scanning:
+                return self.async_abort(reason="learn_failed")
+            try:
+                event = learn_event(
+                    history.data,
+                    self.anchor,
+                    self.method,
+                    self.started,
+                    min(int(time.time()), self.started + 120),
+                )
+            except SyncError as err:
+                return self.async_abort(reason=str(err))
+            if event:
+                self.learned = event
+                self.snapshot = match_snapshot(history, history.events)
+                return await self.async_step_confirm_learn()
+            errors["base"] = "learn_wait"
+        return self.async_show_form(
+            step_id="detect",
+            errors=errors,
+            description_placeholders={"method": self.method},
+            data_schema=probatio.Schema({}),
+        )
+
+    async def async_step_confirm_learn(self, user_input=None):
+        entry = self.config_entry
+        key = self.learned["credential"]
+        stamp = self.learned["timestamp"]
+        if user_input is not None:
+            if user_input["confirm"] != "yes":
+                return self.async_abort(reason="cancelled")
+            if time.monotonic() > self.deadline + 120:
+                return self.async_abort(reason="learn_expired")
+            if entry.state is not config_entries.ConfigEntryState.LOADED:
+                return self.async_abort(reason="learn_failed")
+            history = entry.runtime_data
+            if (
+                history.error
+                or history.scanning
+                or history.seen.get(key) != stamp
+                or self.snapshot != match_snapshot(history, history.events)
+                or self.original.get(key) != entry.options.get("names", {}).get(key)
+            ):
+                return self.async_abort(reason="learn_ambiguous")
+            options = update_names(
+                entry.options,
+                {key: self.name},
+                history.events + history.scan_events,
+                stamp,
+            )
+            detach_pin(options, key)
+            return self.async_create_entry(title="", data=options)
+        previous = safe_names(entry.options).get(key, "Unassigned")
+        label = f"{key} · {local_minute(stamp)} · {previous} → {self.name}"
+        return self.async_show_form(
+            step_id="confirm_learn",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("confirm"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                {"value": "yes", "label": label},
+                                {"value": "no", "label": "Cancel without saving"},
+                            ],
+                            sort=False,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_pins(self, user_input=None):
+        if user_input is not None:
+            return await self.pin_preview(
+                {k: user_input[k].strip() for k in ("token", "secret")}
+            )
+        password = selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        )
+        return self.async_show_form(
+            step_id="pins",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("token"): password,
+                    probatio.Required("secret"): password,
+                }
+            ),
+        )
+
+    async def pin_preview(self, auth):
+        entry = self.config_entry
+        if entry.state is not config_entries.ConfigEntryState.LOADED:
+            return self.async_abort(reason="sync_failed")
+        history = entry.runtime_data
+        self.original = dict(entry.options.get("names", {}))
+        self.original_auth = entry.data.get("pin_sync")
+        try:
+            binding, self.proposals = await candidates(history, auth)
+        except SyncError as err:
+            return self.async_abort(reason=str(err))
+        self.deadline = time.monotonic() + 300
+        self.auth = {**auth, "binding": binding}
+        return await self.async_step_follow()
+
+    async def async_step_follow(self, user_input=None):
+        entry = self.config_entry
+        if user_input is not None:
+            selected = set(user_input["apply"])
+            if not selected or not selected <= self.proposals.keys():
+                return self.async_abort(reason="cancelled")
+            if (
+                entry.state is not config_entries.ConfigEntryState.LOADED
+                or time.monotonic() > self.deadline
+                or entry.runtime_data.scanning
+                or self.original != entry.options.get("names", {})
+                or self.original_auth != entry.data.get("pin_sync")
+                or {key.split("/")[0] for key in entry.runtime_data.seen}
+                != {self.auth["binding"]["prefix"]}
+            ):
+                return self.async_abort(reason="history_changed")
+            options = apply_pins(entry.runtime_data, selected, self.proposals)
+            entry.runtime_data.pin_result = None
+            self.hass.config_entries.async_update_entry(
+                entry, data={**entry.data, "pin_sync": self.auth}
+            )
+            return self.async_create_entry(title="", data=options)
+        names = safe_names(entry.options)
+        choices = [
+            {"value": k, "label": f"{k} · {names.get(k, 'Unassigned')} → {v}"}
+            for k, v in self.proposals.items()
+        ]
+        return self.async_show_form(
+            step_id="follow",
+            description_placeholders={"pad": self.auth["binding"]["pad"][-4:]},
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("apply", default=[]): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=choices,
+                            multiple=True,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_disconnect(self, user_input=None):
+        if user_input is not None:
+            entry = self.config_entry
+            data = dict(entry.data)
+            data.pop("pin_sync", None)
+            self.hass.config_entries.async_update_entry(entry, data=data)
+            options = dict(entry.options)
+            options.pop("follow_pins", None)
+            return self.async_create_entry(title="", data=options)
+        return self.async_show_form(
+            step_id="disconnect", data_schema=probatio.Schema({})
+        )
+
     async def async_step_manual(self, user_input=None):
         names = dict(self.config_entry.options.get("names", {}))
         key = self.credential
@@ -129,6 +379,7 @@ class NamesFlow(config_entries.OptionsFlow):
             else:
                 names.pop(key, None)
             options = dict(self.config_entry.options)
+            detach_sync(options, key)
             if "imported" in options:
                 evidence = dict(options["imported"])
                 evidence.pop(key, None)
@@ -235,6 +486,7 @@ class NamesFlow(config_entries.OptionsFlow):
                     prior = {**values, **imported.get(key, {})}
                     prior[max(values)] = self.proposals[key]
                     imported[key] = {t: prior[t] for t in sorted(prior)[-250:]}
+                detach_sync(options, key)
                 names[key] = self.proposals[key]
             if imported:
                 options["imported"] = imported

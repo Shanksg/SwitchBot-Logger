@@ -145,7 +145,10 @@ def labeled_events(events, options):
             continue
         name = names.get(key)
         evidence = imported.get(key)
-        if name and evidence and event["timestamp"] < max(evidence):
-            name = evidence.get(event["timestamp"])
+        boundary = options.get("since", {}).get(key) or (
+            max(evidence) if evidence else None
+        )
+        if name and boundary and event["timestamp"] < boundary:
+            name = (evidence or {}).get(event["timestamp"])
         event["person"] = name if name and valid_label(name) else None
     return events

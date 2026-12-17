@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+from homeassistant.exceptions import HomeAssistantError
 
 import probatio
 import yaml
@@ -99,6 +100,7 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
                 "history_status",
                 "read_history",
                 "find_older_ids",
+                "sync_pins",
             },
         )
 
@@ -114,10 +116,13 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 choices[-1], {"value": "match", "label": "Match names from app history"}
             )
+            actions = {"pins", "disconnect", "learn"}
+            self.assertEqual([v["value"] for v in choices[:2]], ["learn", "pins"])
+            credentials = [v for v in choices[:-1] if v["value"] not in actions]
             self.assertEqual(
-                {v["value"] for v in choices[:-1]}, set(entry.runtime_data.seen)
+                {v["value"] for v in credentials}, set(entry.runtime_data.seen)
             )
-            for item in choices[:-1]:
+            for item in credentials:
                 key = item["value"]
                 self.assertIn(key, item["label"])
                 self.assertIn(local_minute(entry.runtime_data.seen[key]), item["label"])
@@ -290,7 +295,7 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             entry.options["names"], {"43/pin/11": "Sam", "43/palm_vein/0": "Taylor"}
         )
-        # The signed-in Mac supplies time, method and label only once.
+        # A saved log block supplies time, method and label only once.
         self.assertEqual(state("history_status").attributes["unassigned_ids"], 3)
         new_read = [
             row(seconds=2400),
@@ -417,6 +422,118 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state("history_status").state, "ready")
         self.assertEqual(state("history_status").attributes["record_count"], 0)
         self.assertEqual(state("last_unlock").state, "unknown")
+
+        async def submit(form, values):
+            return await entries.options.async_configure(
+                form["flow_id"], form["data_schema"](values)
+            )
+
+        hass.states.async_set(
+            "person.example", "home", {"friendly_name": "Example resident"}
+        )
+
+        async def learn(method):
+            form = await configure("learn")
+            self.assertEqual(form["step_id"], "learn")
+            fields = probatio.to_field_list(
+                form["data_schema"], custom_serializer=cv.custom_serializer
+            )
+            self.assertIn("Example resident", str(fields))
+            self.assertNotIn("000000", str(fields))
+            send.side_effect = [b"\1", b"\1" + row(seconds=3000), END]
+            return await submit(form, {"name": "Visitor", "method": method})
+
+        anchor = row(seconds=3000)
+        with patch("custom_components.switchbot_access.config_flow.time") as clock:
+            clock.time.return_value = 1797403002
+            clock.monotonic.return_value = 1
+            detect = await learn("face")
+            self.assertEqual(detect["step_id"], "detect")
+            send.side_effect = [b"\1", b"\1" + anchor]
+            retry = await submit(detect, {})
+            self.assertEqual(retry["errors"]["base"], "learn_wait")
+            clock.monotonic.return_value = 122
+            self.assertEqual((await submit(retry, {}))["reason"], "learn_expired")
+            for choice in ("no", "yes"):
+                clock.time.return_value = 1797403002
+                detect = await learn("fingerprint")
+                clock.time.return_value = 1797403010
+                send.side_effect = [
+                    b"\1",
+                    b"\1" + row("2b030a000000", seconds=3005),
+                    b"\1" + anchor,
+                ]
+                confirm = await submit(detect, {})
+                self.assertEqual(confirm["step_id"], "confirm_learn", confirm)
+                self.assertEqual(entry.options["names"]["43/fingerprint/10"], "Lou")
+                result = await submit(confirm, {"confirm": choice})
+                if choice == "no":
+                    self.assertEqual(result["reason"], "cancelled")
+                    self.assertEqual(entry.options["names"]["43/fingerprint/10"], "Lou")
+            await hass.async_block_till_done()
+            self.assertEqual(state("last_unlock").state, "Visitor")
+
+        async def sync():
+            await hass.services.async_call(
+                "button", "press", {"entity_id": ids["sync_pins"]}, blocking=True
+            )
+
+        form = await configure("learn")
+        send.side_effect = TimeoutError("private detail")
+        self.assertEqual(
+            (await submit(form, {"method": "face", "name": "Example resident"}))[
+                "reason"
+            ],
+            "learn_failed",
+        )
+        self.assertNotIn("Example resident", entry.options["names"].values())
+        parent.runtime_data.device.get_address = lambda: "02:00:00:00:00:01"
+        with patch(
+            "custom_components.switchbot_access.sync.fetch_pins",
+            return_value=("020000000002", {"11": "Account", "10": "Different method"}),
+        ) as fetch:
+            with self.assertRaises(HomeAssistantError):
+                await sync()
+            fetch.assert_not_called()
+            form = await configure("pins")
+            self.assertEqual(form["step_id"], "pins")
+            inputs = probatio.to_field_list(
+                form["data_schema"], custom_serializer=cv.custom_serializer
+            )
+            self.assertTrue(
+                all(f["selector"]["text"]["type"] == "password" for f in inputs)
+            )
+            follow = await submit(
+                form, {"token": "fixture-only", "secret": "fixture-only"}
+            )
+            self.assertEqual(follow["step_id"], "follow", follow)
+            self.assertNotIn("pin_sync", entry.data)
+            self.assertEqual(follow["data_schema"]({})["apply"], [])
+            await submit(follow, {"apply": ["43/pin/11"]})
+            self.assertEqual(entry.options["names"]["43/pin/11"], "Account")
+            self.assertNotIn("fixture-only", str(entry.options))
+            self.assertTrue(await entries.async_reload(entry.entry_id))
+            fetch.assert_awaited_once()
+            fetch.return_value = ("020000000003", {"11": "Other keypad"})
+            with self.assertRaises(HomeAssistantError):
+                await sync()
+            self.assertEqual(entry.options["names"]["43/pin/11"], "Account")
+            fetch.return_value = ("020000000002", {"11": "Changed", "10": "Wrong"})
+            await sync()
+            await hass.async_block_till_done()
+            self.assertEqual(entry.options["names"]["43/pin/11"], "Changed")
+            self.assertEqual(entry.options["names"]["43/fingerprint/10"], "Visitor")
+            self.assertEqual(
+                state("history_status").attributes["pin_sync"]["changed"], 1
+            )
+            self.assertNotIn("fixture-only", str(state("history_status").attributes))
+            await submit(await configure("43/pin/11"), {"name": "Local"})
+            with self.assertRaises(HomeAssistantError):
+                await sync()
+            self.assertEqual(entry.options["names"]["43/pin/11"], "Local")
+            await submit(await configure("disconnect"), {})
+            self.assertNotIn("pin_sync", entry.data)
+            self.assertEqual(entry.options["names"]["43/pin/11"], "Local")
         self.assertTrue(await entries.async_unload(entry.entry_id))
 
     def test_wrong_parent_never_receives_bluetooth_requests(self):

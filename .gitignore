@@ -11,15 +11,14 @@
 !/tests/
 /tests/*
 !/tests/test_core.py
+!/tests/test_sync.py
 !/tests/test_history.py
 !/tests/test_matching.py
 !/tests/test_import.py
 !/tests/test_release.py
-!/tests/test_export.py
 !/examples/
 /examples/*
 !/examples/history-card.yaml
-!/mac-import/
 !/.github/
 /.github/*
 !/.github/workflows/
@@ -56,9 +55,6 @@ dist/
 build/
 
 # Keep private import samples and local builds out of distributable paths.
-/mac-import/*
-!/mac-import/*.swift
-!/mac-import/import.command
 /custom_components/switchbot_access/*
 !/custom_components/switchbot_access/*.py
 !/custom_components/switchbot_access/manifest.json

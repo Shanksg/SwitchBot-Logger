@@ -17,6 +17,7 @@ FILES = (
     "history.py",
     "matching.py",
     "sensor.py",
+    "sync.py",
     "manifest.json",
     "translations/en.json",
     "brand/icon.png",

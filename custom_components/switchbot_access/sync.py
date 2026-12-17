@@ -1,0 +1,209 @@
+"""On-demand label sources. Neither source can operate the lock."""
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import re
+import time
+import uuid
+from datetime import UTC, datetime
+
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .history import operations
+from .matching import labeled_events, valid_label
+
+
+class SyncError(Exception):
+    """A fixed, translatable reason without account or credential information."""
+
+
+def learn_event(records, anchor, method, start, end):
+    """Require continuity with the pre-use read and one fresh, successful unlock."""
+    if anchor is not None:
+        if anchor not in records:
+            raise SyncError("learn_ambiguous")
+        records = records[: records.index(anchor)]
+    if not records:
+        return None
+    events = operations(records, {})
+    unlocks = [e for e in events if e["action"] == "unlock"]
+    if any(e["action"] not in ("lock", "unlock") for e in events) or len(unlocks) > 1:
+        raise SyncError("learn_ambiguous")
+    if not unlocks:
+        return None
+    event = unlocks[0]
+    stamp = datetime.fromisoformat(event["timestamp"]).timestamp()
+    if (
+        not start <= stamp <= end
+        or not event["credential"]
+        or event["method"] != method
+    ):
+        raise SyncError("learn_ambiguous")
+    return event
+
+
+def update_names(options, changes, events, since):
+    """Preserve prior exact evidence and visible labels across a rename."""
+    names = dict(options.get("names", {}))
+    imported = dict(options.get("imported", {}))
+    boundaries = dict(options.get("since", {}))
+    previous = labeled_events([dict(e) for e in events], options)
+    for key, label in changes.items():
+        if names.get(key) == label:
+            continue
+        evidence = dict(imported.get(key, {}))
+        for event in previous:
+            if (
+                event["credential"] == key
+                and event["timestamp"] < since
+                and event["person"]
+            ):
+                evidence[event["timestamp"]] = event["person"]
+        if evidence:
+            imported[key] = {t: evidence[t] for t in sorted(evidence)[-250:]}
+        boundaries[key] = since
+        names[key] = label
+    return {**options, "names": names, "imported": imported, "since": boundaries}
+
+
+def _address(value):
+    if not isinstance(value, str):
+        return None
+    value = value.replace(":", "").replace("-", "").upper()
+    return value if re.fullmatch("[0-9A-F]{12}", value) else None
+
+
+def pin_labels(devices, lock):
+    """Restrict the inventory to a single Keypad Vision paired with this lock."""
+    if (
+        not lock
+        or not isinstance(devices, list)
+        or not all(isinstance(d, dict) for d in devices)
+    ):
+        raise SyncError("sync_failed")
+    paired = [d for d in devices if _address(d.get("lockDeviceId")) == lock]
+    if len(paired) != 1 or paired[0].get("deviceType") != "Keypad Vision":
+        raise SyncError("sync_pair")
+    pad = _address(paired[0].get("deviceId"))
+    if (
+        not pad
+        or pad == lock
+        or sum(_address(d.get("deviceId")) == pad for d in devices) != 1
+    ):
+        raise SyncError("sync_pair")
+    rows = paired[0].get("keyList")
+    if isinstance(rows, dict):
+        rows = [rows] if "id" in rows or "keyId" in rows else list(rows.values())
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise SyncError("sync_failed")
+    labels = {}
+    seen = set()
+    for row in rows:
+        ids = {str(row[k]) for k in ("id", "keyId") if k in row}
+        for slot in ids & seen:
+            labels.pop(slot, None)
+        repeated = bool(ids & seen)
+        seen.update(ids)
+        if repeated or len(ids) != 1:
+            continue
+        slot = ids.pop()
+        if not re.fullmatch("0|[1-9][0-9]{0,2}", slot) or int(slot) > 255:
+            continue
+        if row.get("type", "permanent") not in (
+            "permanent",
+            "timeLimit",
+            "disposable",
+            "urgent",
+        ):
+            continue
+        values = [row[k] for k in ("name", "keyName") if k in row]
+        if values and all(v == values[0] for v in values) and valid_label(values[0]):
+            labels[slot] = values[0]
+    return pad, labels
+
+
+async def fetch_pins(hass, token, secret, lock):
+    """One signed list request. Never log the response or exception details."""
+    try:
+        if not all(re.fullmatch(r"[!-~]{1,512}", v) for v in (token, secret)):
+            raise SyncError("sync_failed")
+        stamp = str(int(time.time() * 1000))
+        nonce = str(uuid.uuid4())
+        message = (token + stamp + nonce).encode("ascii")
+        signature = hmac.digest(secret.encode("ascii"), message, hashlib.sha256)
+        headers = {
+            "Authorization": token,
+            "t": stamp,
+            "nonce": nonce,
+            "sign": base64.b64encode(signature).decode("ascii"),
+        }
+        async with asyncio.timeout(15):
+            async with async_get_clientsession(hass).get(
+                "https://api.switch-bot.com/v1.1/devices",
+                headers=headers,
+                allow_redirects=False,
+            ) as response:
+                if response.status != 200:
+                    raise SyncError("sync_failed")
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    if len(body) + len(chunk) > 1048576:
+                        raise SyncError("sync_failed")
+                    body.extend(chunk)
+        result = json.loads(body)
+        if str(result["statusCode"]) != "100":
+            raise SyncError("sync_failed")
+        return pin_labels(result["body"]["deviceList"], lock)
+    except SyncError:
+        raise
+    except Exception:
+        raise SyncError("sync_failed") from None
+
+
+async def candidates(history, auth):
+    """Pair the single observed keypad number with the confirmed physical pair."""
+    prefixes = {key.split("/")[0] for key in history.seen}
+    if len(prefixes) != 1:
+        raise SyncError("sync_pair")
+    prefix = prefixes.pop()
+    parent = history.hass.config_entries.async_get_entry(history.entry.data["lock"])
+    address = getattr(
+        getattr(getattr(parent, "runtime_data", None), "device", None),
+        "get_address",
+        None,
+    )
+    lock = _address(address()) if callable(address) else None
+    if not lock or history.scanning:
+        raise SyncError("sync_pair")
+    pad, labels = await fetch_pins(history.hass, auth["token"], auth["secret"], lock)
+    binding = {"prefix": prefix, "pad": pad, "lock": lock}
+    if (
+        auth.get("binding", binding) != binding
+        or history.scanning
+        or {k.split("/")[0] for k in history.seen} != {prefix}
+    ):
+        raise SyncError("sync_pair")
+    proposed = {
+        key: label
+        for slot, label in labels.items()
+        if (key := f"{prefix}/pin/{slot}") in history.seen
+    }
+    if not proposed:
+        raise SyncError("sync_empty")
+    return binding, proposed
+
+
+def apply_pins(history, selected, labels):
+    changes = {key: labels[key] for key in selected if key in labels}
+    if not changes:
+        raise SyncError("sync_empty")
+    options = update_names(
+        history.entry.options,
+        changes,
+        history.events + history.scan_events,
+        datetime.now(UTC).isoformat(),
+    )
+    return {**options, "follow_pins": sorted(selected)}

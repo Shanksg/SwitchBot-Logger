@@ -63,6 +63,7 @@ class AccessHistory(DataUpdateCoordinator[list[bytes]]):
         self.store = credential_store(hass, entry)
         self.seen: dict[str, str] = {}
         self.read_lock = asyncio.Lock()
+        self.pin_result = None
         self.scan_task = None
         self.scanning = False
         self.scan_records = 0
