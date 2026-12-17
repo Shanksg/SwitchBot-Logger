@@ -140,9 +140,9 @@ class AccessHistory(DataUpdateCoordinator[list[bytes]]):
                     self.scan_error = f"Bluetooth scan failed ({type(err).__name__})"
                 # Save even a partial set of validated IDs. A failed scan must
                 # never replace the normal dashboard history with partial data.
-                self.scan_events = operations(rows, {})
+                self.scan_events = [] if self.scan_error else operations(rows, {})
                 await self.remember(rows)
-                if not self.scan_error and recent:
+                if not self.scan_error:
                     self.last_read = datetime.now(UTC).isoformat()
                     self.error = None
                     self.async_set_updated_data(recent)

@@ -18,12 +18,26 @@ func copyLogExport() throws {
     let text = try makeExport(readLogView(), today: Date())
     Thread.sleep(forTimeInterval: 1)
     guard try makeExport(readLogView(), today: Date()) == text else { throw ExportError.changed }
+    // Only wait for input or signals, never access the pasteboard off the main thread.
+    let done = DispatchSemaphore(value: 0)
+    let interrupts = [SIGINT, SIGTERM, SIGHUP].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+        source.setEventHandler { done.signal() }
+        source.resume()
+        return source
+    }
+    defer { for source in interrupts { source.cancel() } }
     let board = NSPasteboard.general
     board.prepareForNewContents(with: .currentHostOnly)
     guard board.setString(text, forType: .string) else { throw ExportError.clipboard }
     let version = board.changeCount
     print("Copied \(text.split(separator: "\n").count - 1) named events. Paste into Match names from app history on this Mac.")
-    print("After pasting, press Return to clear this copy. A newer clipboard item will be left alone.")
-    _ = readLine()
+    print("Press Return after pasting. This copy expires in five minutes. A newer clipboard item will be left alone.")
+    DispatchQueue.global().async {
+        _ = readLine()
+        done.signal()
+    }
+    _ = done.wait(timeout: .now() + 300)
     if board.changeCount == version { board.clearContents() }
 }

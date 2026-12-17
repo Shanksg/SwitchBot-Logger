@@ -4,6 +4,8 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .matching import safe_names
+
 PARALLEL_UPDATES = 0
 
 
@@ -64,6 +66,9 @@ class AccessSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key == "last_unlock_method":
+            return {}
+
         if self.key == "history_status":
             return {
                 "last_success": self.coordinator.last_read,
@@ -72,7 +77,7 @@ class AccessSensor(CoordinatorEntity, SensorEntity):
                 "known_ids": len(self.coordinator.seen),
                 "unassigned_ids": len(
                     self.coordinator.seen.keys()
-                    - self.coordinator.entry.options.get("names", {}).keys()
+                    - safe_names(self.coordinator.entry.options).keys()
                 ),
                 "record_count": len(self.coordinator.data_or_none or []),
             }
@@ -84,7 +89,7 @@ class AccessSensor(CoordinatorEntity, SensorEntity):
                 event
                 and event["credential"]
                 and event["credential"]
-                not in self.coordinator.entry.options.get("names", {})
+                not in safe_names(self.coordinator.entry.options)
             )
         if self.key == "last_operation":
             attrs["recent"] = events[:20]

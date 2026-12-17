@@ -149,3 +149,18 @@ class HistoryTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HistoryError):
                 await read_history(send, cached)
             self.assertEqual(cached, [row()])
+
+    async def test_truncated_zeroes_are_not_end_markers(self):
+        for short in (b"\x01", b"\x01" + bytes(13)):
+            for prefix in ([], [END, b"\x01"], [b"\x01" + row()]):
+                send = AsyncMock(side_effect=[b"\x01", *prefix, short, END, END])
+                with self.assertRaises(HistoryError):
+                    await read_history(send, [])
+
+    def test_latch_only_consumes_one_matching_report(self):
+        records = [
+            row(seconds=4),
+            row(kind=2, flags=0, seconds=3),
+            row(kind=2, flags=0),
+        ]
+        self.assertEqual([e["record_type"] for e in operations(records, {})], [1, 2])

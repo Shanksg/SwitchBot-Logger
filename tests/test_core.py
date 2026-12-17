@@ -158,6 +158,10 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
         )
         await hass.async_block_till_done()
         self.assertEqual(state("last_unlock").state, "Alex")
+        self.assertFalse(
+            {"person", "credential", "slot", "timestamp"}
+            & state("last_unlock_method").attributes.keys()
+        )
         self.assertEqual(send.await_count, 3)
         self.assertEqual(state("last_operation").state, "unlock · Alex (face)")
         send.side_effect = [b"\1", b"\1" + row()]
@@ -352,6 +356,67 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
         await entries.options.async_configure(form["flow_id"], {"name": ""})
         self.assertNotIn("43/face/0", entry.options["imported"])
         self.assertIn("43/fingerprint/10", entry.options["imported"])
+        # Upgrades can carry invalid names from early builds. Never echo them.
+        key = "43/face/7"
+        entries.async_update_entry(
+            entry,
+            options={
+                **entry.options,
+                "names": {**entry.options["names"], key: "000000"},
+            },
+        )
+        await hass.async_block_till_done()
+        self.assertTrue(state("last_unlock").attributes["needs_name"])
+        self.assertEqual(state("history_status").attributes["unassigned_ids"], 3)
+        form = await entries.options.async_init(entry.entry_id)
+        self.assertNotIn(
+            "000000",
+            str(
+                probatio.to_field_list(
+                    form["data_schema"], custom_serializer=cv.custom_serializer
+                )
+            ),
+        )
+        edit = await entries.options.async_configure(
+            form["flow_id"], {"credential": key}
+        )
+        self.assertNotIn(
+            "000000",
+            str(
+                probatio.to_field_list(
+                    edit["data_schema"], custom_serializer=cv.custom_serializer
+                )
+            ),
+        )
+        await entries.options.async_configure(edit["flow_id"], {"name": ""})
+
+        history = entry.runtime_data
+        line = f"{local_minute(history.events[0]['timestamp'])} face Guest"
+        for block in (line, f"SWITCHBOT-LOGS/1 {dt_util.DEFAULT_TIME_ZONE}\n{line}"):
+            proposal = await repeat_import(block)
+            self.assertEqual(proposal["step_id"], "review")
+            history.scan_events = [
+                {**history.events[0], "sequence": 22, "credential": "43/face/8"}
+            ]
+            rejected = await entries.options.async_configure(
+                proposal["flow_id"], {"apply": [key]}
+            )
+            self.assertEqual(rejected["reason"], "history_changed")
+            self.assertNotIn(key, entry.options["names"])
+            history.scan_events = []
+
+        send.side_effect = [b"\1", b"\1" + row(), b"\1"]
+        history.find_older_ids()
+        await history.scan_task
+        self.assertEqual(state("history_status").state, "scan_incomplete")
+        self.assertEqual((await repeat_import(line))["reason"], "history_changed")
+        self.assertEqual(state("last_unlock").state, key)
+        send.side_effect = [b"\1", END, b"\1", END]
+        history.find_older_ids()
+        await history.scan_task
+        self.assertEqual(state("history_status").state, "ready")
+        self.assertEqual(state("history_status").attributes["record_count"], 0)
+        self.assertEqual(state("last_unlock").state, "unknown")
         self.assertTrue(await entries.async_unload(entry.entry_id))
 
     def test_wrong_parent_never_receives_bluetooth_requests(self):

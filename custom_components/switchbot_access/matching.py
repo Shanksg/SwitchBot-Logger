@@ -17,7 +17,8 @@ def local_minute(timestamp):
 def valid_label(label):
     """Limit accidental PIN disclosure and Markdown injection on the history card."""
     return (
-        1 <= len(label) <= 60
+        isinstance(label, str)
+        and 1 <= len(label) <= 60
         and label.isprintable()
         and any(c.isalpha() for c in label)
         and sum(c.isdigit() for c in label) < 4
@@ -25,6 +26,11 @@ def valid_label(label):
         and "://" not in label
         and label.casefold() not in {"unknown", "deleted", "unnamed", "unassigned"}
     )
+
+
+def safe_names(options):
+    """Avoid exposing invalid display labels saved by earlier builds."""
+    return {k: v for k, v in options.get("names", {}).items() if valid_label(v)}
 
 
 def suggest_names(text, events, existing):

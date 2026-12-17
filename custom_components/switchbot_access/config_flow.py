@@ -13,6 +13,7 @@ from .matching import (
     local_minute,
     suggest_names,
     valid_label,
+    safe_names,
 )
 
 
@@ -51,16 +52,34 @@ class AccessFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return NamesFlow()
 
 
+def match_snapshot(history, events):
+    """Capture the full set of possible matches without retaining pasted names."""
+    return (
+        dict(history.seen),
+        frozenset(
+            (
+                e["credential"],
+                e["timestamp"],
+                e["sequence"],
+                e["record_type"],
+                e["action"],
+            )
+            for e in events
+            if e["credential"]
+        ),
+    )
+
+
 class NamesFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         entry = self.config_entry
-        names = dict(entry.options.get("names", {}))
+        names = safe_names(entry.options)
         seen = (
             entry.runtime_data.seen
             if entry.state is config_entries.ConfigEntryState.LOADED
             else {}
         )
-        keys = set(names) | set(seen)
+        keys = set(entry.options.get("names", {})) | set(seen)
         if not keys:
             return self.async_abort(reason="no_credentials")
         if user_input is not None:
@@ -122,7 +141,12 @@ class NamesFlow(config_entries.OptionsFlow):
             data_schema=probatio.Schema(
                 {
                     probatio.Optional(
-                        "name", description={"suggested_value": names.get(key, "")}
+                        "name",
+                        description={
+                            "suggested_value": safe_names(
+                                self.config_entry.options
+                            ).get(key, "")
+                        },
                     ): probatio.All(str, probatio.Length(max=60))
                 }
             ),
@@ -135,16 +159,19 @@ class NamesFlow(config_entries.OptionsFlow):
         errors = {}
         if user_input is not None:
             history = entry.runtime_data
+            if history.scanning:
+                return self.async_abort(reason="scanning")
+            if history.error or history.scan_error:
+                return self.async_abort(reason="history_changed")
             try:
                 if len(user_input["rows"]) > 50000:
                     raise ValueError("Too many rows")
                 rows = user_input["rows"].strip()
                 events = history.events + history.scan_events
+                self.snapshot = match_snapshot(history, events)
                 self.evidence = {}
                 self.original = dict(entry.options.get("names", {}))
                 if rows.startswith(EXPORT_PREFIX):
-                    if history.scanning:
-                        return self.async_abort(reason="scanning")
                     self.evidence, self.skipped = import_events(
                         rows, events, history.seen
                     )
@@ -183,6 +210,15 @@ class NamesFlow(config_entries.OptionsFlow):
         if user_input is not None:
             if self.config_entry.state is not config_entries.ConfigEntryState.LOADED:
                 return self.async_abort(reason="history_changed")
+            history = self.config_entry.runtime_data
+            if (
+                history.scanning
+                or history.scan_error
+                or history.error
+                or match_snapshot(history, history.events + history.scan_events)
+                != self.snapshot
+            ):
+                return self.async_abort(reason="history_changed")
             options = dict(self.config_entry.options)
             names = dict(options.get("names", {}))
             imported = dict(options.get("imported", {}))
@@ -193,8 +229,7 @@ class NamesFlow(config_entries.OptionsFlow):
                     continue
                 if key in self.evidence:
                     values = self.evidence[key]
-                    history = self.config_entry.runtime_data
-                    if history.scanning or history.seen.get(key) != max(values):
+                    if history.seen.get(key) != max(values):
                         return self.async_abort(reason="history_changed")
                     # Preserve exact earlier evidence through later resyncs.
                     prior = {**values, **imported.get(key, {})}
@@ -206,7 +241,7 @@ class NamesFlow(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data={**options, "names": names})
         options = []
         for key, label in self.proposals.items():
-            previous = self.original.get(key)
+            previous = safe_names(self.config_entry.options).get(key)
             change = f"{previous} → {label}" if previous else label
             options.append({"value": key, "label": f"{key} · {change}"})
         return self.async_show_form(

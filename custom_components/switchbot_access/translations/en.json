@@ -49,7 +49,7 @@
       "no_credentials": "No IDs found yet. Press Find older IDs on the access device and check History status.",
       "scanning": "Wait for Find older IDs to finish, then reopen Configure.",
       "unchanged": "All matched IDs already have these names. Other IDs may still need a more recent app log or a longer history scan.",
-      "history_changed": "The lock history changed during review. Check the latest unlock in Logs and repeat the import."
+      "history_changed": "History changed or a scan did not finish. Run Find older IDs, wait for ready, then repeat the import."
     },
     "error": {
       "invalid_rows": "Use the full Mac export or up to 500 YYYY-MM-DD HH:MM method name rows. Use plain display labels of 1–60 characters with a letter and fewer than four digits. Never include PINs.",

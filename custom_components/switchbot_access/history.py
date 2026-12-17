@@ -40,20 +40,25 @@ async def read_history(
             raise HistoryError(f"History request refused (status {result[0]})")
         return result[1:]
 
+    async def next_record() -> bytes:
+        body = await request("57001405")
+        # A truncated reply is never proof that the history is empty.
+        if len(body) < RECORD_SIZE or (any(body) and not any(body[:4])):
+            raise HistoryError(f"Unexpected history format ({len(body)} bytes)")
+        return body
+
     await request("5700140100000000")
     rows = []
     limit = SCAN_LIMIT if on_record is not None else LIMIT
     for _ in range(limit):
-        body = await request("57001405")
+        body = await next_record()
         if not any(body) and not rows:
             # Some implementations use an upper timestamp instead of zero.
             upper = int(datetime.now(UTC).timestamp()) + 60
             await request(f"57001401{upper:08x}")
-            body = await request("57001405")
+            body = await next_record()
         if not any(body):
             break
-        if len(body) < RECORD_SIZE or not any(body[:4]):
-            raise HistoryError(f"Unexpected history format ({len(body)} bytes)")
         record = bytes(body[:RECORD_SIZE])
         if on_record is None and cached and record == cached[0]:
             rows.extend(cached)
@@ -69,6 +74,8 @@ async def read_history(
 def operations(records: list[bytes], names: Mapping[str, str]) -> list[dict]:
     """Interpret the Ultra layout. Never attribute non-keypad actions to a person."""
     events = []
+    # Newest first. Each latch can account for at most one deadbolt event.
+    latches = {}
     for record in records:
         time = int.from_bytes(record[:4], "big")
         sequence, kind, source, flags, keypad, code, slot = record[4:11]
@@ -79,21 +86,16 @@ def operations(records: list[bytes], names: Mapping[str, str]) -> list[dict]:
         elif flags & 0x80:
             action = "group_operation"
         elif kind == 2 and flags == 0:
-            # Ultra records an unlock even when the latch is never pulled.
-            # Keep one entry when a matching latch operation follows it.
-            if any(
-                other[5] == 1
-                and other[6] == source
-                and other[8:11] == record[8:11]
-                and other[7] == 0x40
-                and 0 <= int.from_bytes(other[:4], "big") - time <= 6
-                for other in records
-            ):
+            pending = latches.get((source, keypad, code, slot))
+            if pending and 0 <= pending[-1] - time <= 6:
+                pending.pop()
                 continue
             action = "unlock"
         elif kind == 2:
             action = "unlock_report"
         elif flags & 0x40:
+            if flags == 0x40:
+                latches.setdefault((source, keypad, code, slot), []).append(time)
             action = "unlock"
         elif flags & 0x20:
             action = "half_lock"
