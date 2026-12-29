@@ -3,7 +3,7 @@
 import json
 import unittest
 from unittest.mock import MagicMock, patch
-from test_history import row
+from test_history import NOW, row
 from custom_components.switchbot_access.sync import (
     SyncError,
     fetch_pins,
@@ -29,6 +29,23 @@ DEVICE = {
 
 
 class LearnTest(unittest.TestCase):
+    def test_clock_skew_with_continuous_lock_history(self):
+        for offset in (-7200, -25, 40, 7200):
+            with self.subTest(offset=offset):
+                anchor = row(source=18, flags=0, seconds=offset - 30)
+                latest = row(seconds=offset + 5, seq=1)
+                result = learn_event([latest, anchor], anchor, "face", NOW, NOW + 10)
+                self.assertEqual(result["credential"], "43/face/0")
+                self.assertEqual(
+                    result["timestamp"], operations([latest], {})[0]["timestamp"]
+                )
+                with self.assertRaisesRegex(SyncError, "learn_clock"):
+                    learn_event([latest], None, "face", NOW, NOW + 10)
+                with self.assertRaisesRegex(SyncError, "learn_ambiguous"):
+                    learn_event([latest], anchor, "face", NOW, NOW + 10)
+                with self.assertRaisesRegex(SyncError, "learn_method"):
+                    learn_event([latest, anchor], anchor, "fingerprint", NOW, NOW + 10)
+
     def test_exit_button_then_relock_then_one_fingerprint(self):
         before = row(seconds=-15)
         button = row(source=22, seconds=1)
@@ -78,8 +95,8 @@ class LearnTest(unittest.TestCase):
             [first],
             [finger, old],
             [finger, first, old],
-            [row(seconds=-1), old],
-            [row(seconds=30), old],
+            [row(seconds=-31), old],
+            [row(seconds=-30, seq=1), old],
             [row(source=16), old],
             [row(flags=4), old],
             [row(kind=2, flags=1), old],

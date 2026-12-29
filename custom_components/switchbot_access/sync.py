@@ -46,13 +46,18 @@ def learn_event(records, anchor, method, start, end):
     if not unlocks:
         return None
     event = unlocks[0]
-    stamp = datetime.fromisoformat(event["timestamp"]).timestamp()
-    if not start <= stamp <= end:
-        raise SyncError("learn_clock")
     if not event["credential"]:
         raise SyncError("learn_ambiguous")
     if event["method"] != method:
         raise SyncError("learn_method")
+    stamp = int(datetime.fromisoformat(event["timestamp"]).timestamp())
+    if not start <= stamp <= end:
+        # HA bounds the two reads with its monotonic timer. When the clocks
+        # disagree, require the same baseline record AND forward progress
+        # on the lock's own clock. Keep the original timestamp for labeling.
+        if anchor is None or stamp <= int.from_bytes(anchor[:4], "big"):
+            raise SyncError("learn_clock")
+        event["outside_window"] = stamp - (start if stamp < start else end)
     return event
 
 

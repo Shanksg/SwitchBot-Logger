@@ -204,6 +204,8 @@ class NamesFlow(config_entries.OptionsFlow):
                 return self.async_abort(reason="learn_failed")
             history = entry.runtime_data
             await history.async_refresh()
+            if time.monotonic() > self.deadline:
+                return self.async_abort(reason="learn_expired")
             if history.error or history.scanning:
                 return self.async_abort(reason="learn_failed")
             try:
@@ -215,6 +217,8 @@ class NamesFlow(config_entries.OptionsFlow):
                     min(int(time.time()), self.started + 120),
                 )
             except SyncError as err:
+                if str(err) == "learn_clock":
+                    return await self.async_step_clock_retry()
                 return self.async_abort(reason=str(err))
             if event:
                 self.learned = event
@@ -226,6 +230,23 @@ class NamesFlow(config_entries.OptionsFlow):
             errors=errors,
             description_placeholders={"method": self.method},
             data_schema=probatio.Schema({}),
+        )
+
+    async def async_step_clock_retry(self, user_input=None):
+        """Provide a readable restart action even with cached translations."""
+        if user_input is not None:
+            return await self.async_step_learn()
+        return self.async_show_form(
+            step_id="clock_retry",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("retry"): probatio.In(
+                        {
+                            "restart": "Could not verify the lock time. No name saved. Restart learning."
+                        }
+                    )
+                }
+            ),
         )
 
     async def async_step_confirm_learn(self, user_input=None):
@@ -258,6 +279,9 @@ class NamesFlow(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data=options)
         previous = safe_names(entry.options).get(key, "Unassigned")
         label = f"{key} · {local_minute(stamp)} · {previous} → {self.name}"
+        if offset := self.learned.get("outside_window"):
+            direction = "before" if offset < 0 else "after"
+            label = f"Lock time {abs(offset)}s {direction} the HA window · {label}"
         return self.async_show_form(
             step_id="confirm_learn",
             data_schema=probatio.Schema(

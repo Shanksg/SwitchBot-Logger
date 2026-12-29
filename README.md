@@ -49,6 +49,8 @@ Home Assistant receives the keypad number, method and slot after a credential is
 3. Check the detected ID, local time and name before confirming. A failed read, wrong method, ambiguous unlock or expired window leaves names unchanged. The integration never enrolls credentials or sends an unlock command.
 4. The matched event and future uses of that slot carry the name. Repeat when adding or renaming a credential. Another person could use the keypad during learning, so check the event carefully.
 
+If the lock and Home Assistant clocks disagree, the confirmation shows how far the lock time falls outside the learning window. Home Assistant still requires one matching unlock and a Bluetooth read within two minutes. For a time mismatch, the new record must appear ahead of the original record in history and carry a later lock timestamp. The integration keeps the original event time. Confirm only if the slot and method match your test.
+
 ### Optional on-demand PIN sync
 
 1. Use **Find older IDs** if needed and wait for **History status** to show `ready`. Sync supports a single observed keypad number and a single Keypad Vision linked to this Lock Ultra in the public inventory.

@@ -56,6 +56,13 @@
         "title": "Ready for one unlock",
         "description": "If leaving via the inside button, wait for the door to lock again. Use the selected {method} credential once within two minutes. Wait a few seconds, then submit to check the lock history. You will review the match before saving."
       },
+      "clock_retry": {
+        "title": "Could not verify the unlock time",
+        "description": "The lock time is outside the learning window and the history could not establish a newer event. Check the lock clock. Restart learning and wait for Ready before using the keypad again.",
+        "data": {
+          "retry": "Next step"
+        }
+      },
       "confirm_learn": {
         "title": "Confirm the detected unlock",
         "description": "Check the slot, time and name. Only confirm if this was your expected unlock. A new name replaces the current label for future unlocks and stops PIN sync for this slot.",
@@ -90,7 +97,6 @@
       "history_changed": "History changed or a scan did not finish. Run Find older IDs, wait for ready, then repeat the import.",
       "cancelled": "No changes saved.",
       "learn_ambiguous": "Could not verify a single keypad unlock. Start again with the door locked and use only the selected credential once.",
-      "learn_clock": "The unlock time falls outside the learning window. Check the lock clock, then start again and wait for Ready before unlocking.",
       "learn_method": "The unlock used a different method. Start again and use the method you selected.",
       "learn_failed": "Could not read Bluetooth history. Wait for History status to show ready and try again.",
       "learn_expired": "The learning window expired. Start again.",

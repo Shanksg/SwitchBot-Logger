@@ -20,6 +20,7 @@ from homeassistant.components.marketplace.utils.validate import (
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 from switchbot import SwitchbotLockUltra
@@ -444,6 +445,11 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
             return await submit(form, {"name": "Visitor", "method": method})
 
         anchor = row(seconds=3000)
+        options_text = await async_get_translations(hass, "en", "options", [DOMAIN])
+        self.assertIn(
+            "unlock time",
+            options_text[f"component.{DOMAIN}.options.step.clock_retry.title"],
+        )
         with patch("custom_components.switchbot_access.config_flow.time") as clock:
             clock.time.return_value = 1797403002
             clock.monotonic.return_value = 1
@@ -454,10 +460,31 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(retry["errors"]["base"], "learn_wait")
             clock.monotonic.return_value = 122
             self.assertEqual((await submit(retry, {}))["reason"], "learn_expired")
-            for choice in ("no", "yes"):
-                clock.time.return_value = 1797403002
+            detect = await learn("face")
+            send.side_effect = [b"\1", b"\1" + row(seconds=2990), b"\1" + anchor]
+            retry = await submit(detect, {})
+            self.assertEqual(retry["step_id"], "clock_retry")
+            self.assertIn(
+                "No name saved",
+                str(
+                    probatio.to_field_list(
+                        retry["data_schema"], custom_serializer=cv.custom_serializer
+                    )
+                ),
+            )
+            form = await submit(retry, {"retry": "restart"})
+            self.assertEqual(form["step_id"], "learn")
+            send.side_effect = [b"\1", b"\1" + anchor, END]
+            detect = await submit(form, {"name": "Visitor", "method": "face"})
+            send.side_effect = [b"\1", b"\1" + row(seconds=3003), b"\1" + anchor]
+            clock.monotonic.side_effect = [241, 243]
+            self.assertEqual((await submit(detect, {}))["reason"], "learn_expired")
+            clock.monotonic.side_effect = None
+            self.assertNotIn("Visitor", entry.options["names"].values())
+            for choice, skew in (("no", 0), ("no", -120), ("yes", 120)):
+                clock.time.return_value = 1797403002 + skew
                 detect = await learn("fingerprint")
-                clock.time.return_value = 1797403010
+                clock.time.return_value = 1797403010 + skew
                 send.side_effect = [
                     b"\1",
                     b"\1" + row("2b030a000000", seconds=3005),
@@ -465,6 +492,10 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
                 ]
                 confirm = await submit(detect, {})
                 self.assertEqual(confirm["step_id"], "confirm_learn", confirm)
+                fields = probatio.to_field_list(
+                    confirm["data_schema"], custom_serializer=cv.custom_serializer
+                )
+                self.assertEqual("Lock time" in str(fields), bool(skew))
                 self.assertEqual(entry.options["names"]["43/fingerprint/10"], "Lou")
                 result = await submit(confirm, {"confirm": choice})
                 if choice == "no":
