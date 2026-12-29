@@ -54,7 +54,7 @@
       },
       "detect": {
         "title": "Ready for one unlock",
-        "description": "Use the selected {method} credential once within two minutes. Wait a few seconds, then submit to check the lock history. You will review the match before saving."
+        "description": "If leaving via the inside button, wait for the door to lock again. Use the selected {method} credential once within two minutes. Wait a few seconds, then submit to check the lock history. You will review the match before saving."
       },
       "confirm_learn": {
         "title": "Confirm the detected unlock",
@@ -89,7 +89,9 @@
       "unchanged": "All matched IDs already have these names. Other IDs may still need a more recent app log or a longer history scan.",
       "history_changed": "History changed or a scan did not finish. Run Find older IDs, wait for ready, then repeat the import.",
       "cancelled": "No changes saved.",
-      "learn_ambiguous": "Could not verify a single new unlock with this method. Check the lock clock and try again with only one unlock.",
+      "learn_ambiguous": "Could not verify a single keypad unlock. Start again with the door locked and use only the selected credential once.",
+      "learn_clock": "The unlock time falls outside the learning window. Check the lock clock, then start again and wait for Ready before unlocking.",
+      "learn_method": "The unlock used a different method. Start again and use the method you selected.",
       "learn_failed": "Could not read Bluetooth history. Wait for History status to show ready and try again.",
       "learn_expired": "The learning window expired. Start again.",
       "sync_failed": "Could not read the SwitchBot device list. Check the developer credentials and network connection.",

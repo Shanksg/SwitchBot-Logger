@@ -29,6 +29,17 @@ def learn_event(records, anchor, method, start, end):
     if not records:
         return None
     events = operations(records, {})
+    # History is newest first. A person starting indoors can use the inside
+    # button to leave. Only discount that first exit after a recorded relock.
+    if (
+        len(events) >= 2
+        and events[-1]["action"] == "unlock"
+        and events[-1]["source"] == "lock_button"
+        and events[-2]["action"] == "lock"
+        and events[-1]["timestamp"] <= events[-2]["timestamp"]
+        and all(e["timestamp"] >= events[-2]["timestamp"] for e in events[:-2])
+    ):
+        events.pop()
     unlocks = [e for e in events if e["action"] == "unlock"]
     if any(e["action"] not in ("lock", "unlock") for e in events) or len(unlocks) > 1:
         raise SyncError("learn_ambiguous")
@@ -36,12 +47,12 @@ def learn_event(records, anchor, method, start, end):
         return None
     event = unlocks[0]
     stamp = datetime.fromisoformat(event["timestamp"]).timestamp()
-    if (
-        not start <= stamp <= end
-        or not event["credential"]
-        or event["method"] != method
-    ):
+    if not start <= stamp <= end:
+        raise SyncError("learn_clock")
+    if not event["credential"]:
         raise SyncError("learn_ambiguous")
+    if event["method"] != method:
+        raise SyncError("learn_method")
     return event
 
 

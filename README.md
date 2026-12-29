@@ -45,7 +45,7 @@ Home Assistant receives the keypad number, method and slot after a credential is
 ### Learn next unlock locally
 
 1. Open **Settings → Devices & services → SwitchBot Access History → Configure** for this lock. Select **Learn next unlock**, choose face, fingerprint or PIN, and select a Home Assistant person or type a display name. This copies just the label. Never type your door code into Home Assistant.
-2. Wait for **Ready for one unlock**. Use that already enrolled credential once at the keypad within two minutes. Wait a few seconds, then submit in Home Assistant. If the event hasn't arrived yet, submit again within the window without unlocking twice.
+2. Wait for **Ready for one unlock**. If you use the inside button to leave, wait for the door to lock again. Use the selected credential once at the keypad within two minutes. Wait a few seconds, then submit in Home Assistant. If the event hasn't arrived yet, submit again within the window without unlocking twice.
 3. Check the detected ID, local time and name before confirming. A failed read, wrong method, ambiguous unlock or expired window leaves names unchanged. The integration never enrolls credentials or sends an unlock command.
 4. The matched event and future uses of that slot carry the name. Repeat when adding or renaming a credential. Another person could use the keypad during learning, so check the event carefully.
 

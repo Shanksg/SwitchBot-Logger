@@ -29,6 +29,32 @@ DEVICE = {
 
 
 class LearnTest(unittest.TestCase):
+    def test_exit_button_then_relock_then_one_fingerprint(self):
+        before = row(seconds=-15)
+        button = row(source=22, seconds=1)
+        relock = row(source=18, flags=0, seconds=29)
+        finger = row("2b030b000000", seconds=34)
+        final = row(source=18, flags=0, seconds=45)
+
+        def detect(*rows):
+            return learn_event(
+                [*rows, before], before, "fingerprint", 1797400000, 1797400050
+            )
+
+        self.assertEqual(
+            detect(final, finger, relock, button)["credential"], "43/fingerprint/11"
+        )
+        self.assertIsNone(detect(relock, button))
+        for records in (
+            [finger, button],
+            [finger, relock, row(seconds=1)],
+            [finger, relock, row("2b030a000000", seconds=1)],
+            [finger, relock, button, button],
+            [row(source=22, seconds=46), final, finger],
+        ):
+            with self.subTest(records=records), self.assertRaises(SyncError):
+                detect(*records)
+
     def test_single_completed_credential_since_baseline(self):
         old = row(seconds=-30)
         first = row(seconds=1, kind=2, flags=0)
