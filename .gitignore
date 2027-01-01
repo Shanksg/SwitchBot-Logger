@@ -3,6 +3,7 @@
 /*
 !/.gitignore
 !/README.md
+!/CONTRIBUTING.md
 !/CHANGELOG.md
 !/LICENSE
 !/hacs.json
@@ -23,6 +24,7 @@
 !/examples/history-card.yaml
 !/.github/
 /.github/*
+!/.github/CODEOWNERS
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/test.yml
