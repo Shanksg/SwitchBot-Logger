@@ -2,7 +2,7 @@
 
 import time
 
-import probatio
+import probatio  # Provided and pinned by Home Assistant Core.
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
@@ -268,7 +268,7 @@ class NamesFlow(config_entries.OptionsFlow):
         if user_input is not None:
             if user_input["confirm"] != "yes":
                 return self.async_abort(reason="cancelled")
-            if time.monotonic() > self.deadline + 120:
+            if time.monotonic() > self.deadline:
                 return self.async_abort(reason="learn_expired")
             if entry.state is not config_entries.ConfigEntryState.LOADED:
                 return self.async_abort(reason="learn_failed")

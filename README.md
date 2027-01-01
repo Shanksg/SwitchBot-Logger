@@ -45,7 +45,7 @@ Home Assistant receives the keypad number, method and slot after a credential is
 ### Learn next unlock locally
 
 1. Open **Settings → Devices & services → SwitchBot Access History → Configure** for this lock. Select **Learn next unlock**, choose face, fingerprint or PIN, and select a Home Assistant person or type a display name. This copies just the label. Never type your door code into Home Assistant.
-2. Wait for **Ready for one unlock**. If you use the inside button to leave, wait for the door to lock again. Use the selected credential once at the keypad within two minutes. Wait a few seconds, then submit in Home Assistant. If the event hasn't arrived yet, submit again within the window without unlocking twice.
+2. When **Ready for one unlock** appears, you have **two minutes to unlock, check the history and confirm**. If you use the inside button to leave, wait for the door to lock again. Use the selected credential once at the keypad. Wait a few seconds, then submit in Home Assistant. If the event hasn't arrived yet, submit again within the same window without unlocking twice.
 3. Check the detected ID, local time and name before confirming. A failed read, wrong method, ambiguous unlock or expired window leaves names unchanged. The integration never enrolls credentials or sends an unlock command.
 4. The matched event and future uses of that slot carry the name. Repeat when adding or renaming a credential. Another person could use the keypad during learning, so check the event carefully.
 
@@ -90,7 +90,7 @@ For maintainers, the entity IDs, state meanings, supported attributes and import
 
 ## Testing and limitations
 
-With Python 3.14 in a fresh virtual environment, run the following from the repository root. The pinned packages are for development only.
+With Python 3.14 in a fresh virtual environment, run the following from the repository root. The pinned packages are for development only. [Home Assistant Core 2026.12.0](https://github.com/home-assistant/core/blob/2026.12.0/pyproject.toml) and the tested 2026.12.2 both supply `probatio==0.13.0` for form schemas. The integration uses Core's version directly.
 
 ```sh
 python -m pip install -r requirements-test.txt

@@ -54,7 +54,7 @@
       },
       "detect": {
         "title": "Ready for one unlock",
-        "description": "If leaving via the inside button, wait for the door to lock again. Use the selected {method} credential once within two minutes. Wait a few seconds, then submit to check the lock history. You will review the match before saving."
+        "description": "You have two minutes to unlock, check the history and confirm the match. If leaving via the inside button, wait for the door to lock again. Use the selected {method} credential once. Wait a few seconds, then submit to check the lock history."
       },
       "clock_retry": {
         "title": "Could not verify the unlock time",
@@ -65,7 +65,7 @@
       },
       "confirm_learn": {
         "title": "Confirm the detected unlock",
-        "description": "Check the slot, time and name. Only confirm if this was your expected unlock. A new name replaces the current label for future unlocks and stops PIN sync for this slot.",
+        "description": "Check the slot, time and name. Confirm only if this was your expected unlock and the original two-minute window is still open. A new name replaces the current label for future unlocks and stops PIN sync for this slot.",
         "data": {
           "confirm": "Save this match?"
         }

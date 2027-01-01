@@ -4,6 +4,7 @@ import asyncio
 import json
 import tempfile
 import unittest
+from importlib.metadata import requires, version
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -33,6 +34,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestCore(unittest.IsolatedAsyncioTestCase):
+    def test_core_supplies_form_schema_library(self):
+        # The component relies on Core's schema library instead of installing its own.
+        self.assertIn(f"probatio=={version('probatio')}", requires("homeassistant"))
+
     def test_manifests(self):
         _check_loadable_manifest(ROOT / "custom_components" / DOMAIN, DOMAIN)
         for key, value in json.loads((ROOT / "hacs.json").read_text()).items():
@@ -495,9 +500,16 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertEqual((await submit(detect, {}))["step_id"], "clock_retry")
             entries.options.async_abort(detect["flow_id"])
-            for choice, skew in (("no", 0), ("no", -120), ("yes", 120)):
+            for choice, skew, elapsed in (
+                ("no", 0, 10),
+                ("no", -120, 10),
+                ("yes", 0, 121),
+                ("yes", 120, 119),
+            ):
+                start = clock.monotonic.return_value
                 clock.time.return_value = 1797403002 + skew
                 detect = await learn("fingerprint")
+                clock.monotonic.return_value = start + 8
                 clock.time.return_value = 1797403010 + skew
                 send.side_effect = [
                     b"\1",
@@ -511,10 +523,17 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual("Lock time" in str(fields), bool(skew))
                 self.assertEqual(entry.options["names"]["43/fingerprint/10"], "Lou")
+                clock.monotonic.return_value = start + elapsed
                 result = await submit(confirm, {"confirm": choice})
                 if choice == "no":
                     self.assertEqual(result["reason"], "cancelled")
                     self.assertEqual(entry.options["names"]["43/fingerprint/10"], "Lou")
+                elif elapsed > 120:
+                    self.assertEqual(result["type"], "abort")
+                    self.assertEqual(result["reason"], "learn_expired")
+                    self.assertEqual(entry.options["names"]["43/fingerprint/10"], "Lou")
+                else:
+                    self.assertEqual(result["type"], "create_entry")
             await hass.async_block_till_done()
             self.assertEqual(state("last_unlock").state, "Visitor")
 
