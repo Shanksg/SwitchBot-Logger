@@ -1,8 +1,26 @@
 # SwitchBot Logger for Home Assistant
 
-**SwitchBot Access History** reads a SwitchBot Lock Ultra’s event log over Bluetooth. View the last unlock, its method and recent door activity even after the lock relocks. The integration can label a known keypad slot on later unlocks without the SwitchBot app running.
+**SwitchBot Access History** reads a SwitchBot Lock Ultra’s event log over Bluetooth. See the last unlock, its method and recent door activity even after the door relocks. Once you name a keypad slot, Home Assistant shows its label on future unlocks without the SwitchBot app running.
 
 This is an independent, experimental project. It reads local history and can optionally request PIN names from the SwitchBot public API. It has no lock controls. Use the history as a convenience display. A named credential cannot establish who entered, and a stale reading could be misleading. Keep this data out of access decisions and alarm controls.
+
+| Feature | Local Bluetooth | Optional SwitchBot API |
+| --- | --- | --- |
+| Read lock history and identify keypad slots | Automatic after a lock state change | — |
+| Name a face, fingerprint or PIN slot | Learn next unlock or enter a label | — |
+| Refresh linked PIN names | — | On demand |
+| Fetch face or fingerprint names from SwitchBot | Unavailable | Unavailable |
+
+<!-- ha-marketplace:exclude-start -->
+
+## Quick start
+
+1. On Home Assistant Core 2026.12.0 or later, [set up your Lock Ultra](https://www.home-assistant.io/integrations/switchbot/#adding-encrypted-switchbot-devices) in the built-in **SwitchBot Bluetooth** integration. Check that its lock entity works.
+2. [Install SwitchBot Access History](#install) through the Marketplace or from the latest release.
+3. Go to **Settings → Devices & services → Add integration → SwitchBot Access History**. Choose the lock and wait for **History status** to show `ready`.
+4. Check **Last unlock**. Use [Learn next unlock](#learn-next-unlock-locally) to name a face, fingerprint or PIN slot. You can also [add the dashboard card](#entities-and-dashboard).
+
+<!-- ha-marketplace:exclude-end -->
 
 ## What you need
 
@@ -10,7 +28,7 @@ This is an independent, experimental project. It reads local history and can opt
 - **Lock Ultra** configured in SwitchBot Bluetooth with an enabled, working lock entity. Cloud or Matter alone cannot provide this connection. Other lock models, including Ultra Max, are outside the tested scope.
 - **A local Bluetooth adapter or proxy that can make active connections** within range. Receiving advertisements alone is insufficient. For local discovery enable active scanning, or use SwitchBot account discovery if the scanner is passive. A proxy must also have a free connection slot.
 - **Optional keypad** paired with the lock for keypad unlock methods. Development used Keypad Vision. No additional Home Assistant keypad entry is needed to read the lock history.
-- **One custom integration** from this repo. No additional custom probe, Python package, developer token, SwitchBot hub or Mac is required for ordinary use. Only the optional PIN sync needs a SwitchBot developer token, secret and internet access.
+- **One custom integration** from this repo. Once the lock is set up, local history and labeling work without a Mac, hub, developer token or separate helper. Optional PIN sync requires internet access and a SwitchBot developer token and secret.
 
 <!-- ha-marketplace:exclude-start -->
 
@@ -20,13 +38,16 @@ This is an independent, experimental project. It reads local history and can opt
 
 [![Open SwitchBot Access History in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Shanksg&repository=SwitchBot-Logger&category=integration)
 
-The link works once the repository is public. To install before catalog listing, sign in as a Home Assistant administrator and open **Settings → Marketplace → Add from link**. Connect GitHub if prompted, enter `Shanksg/SwitchBot-Logger`, select **Integration** and install. Restart if prompted, then follow **Setup** below.
+This project is available as a custom repository. Sign in as a Home Assistant administrator and use the badge above, or open **Settings → Marketplace → Add from link**. Connect GitHub if prompted, enter `Shanksg/SwitchBot-Logger`, select **Integration** and install. Restart if prompted, then follow [Setup](#setup).
 
 Keep GitHub connected for updates to custom repositories. Check **Settings → Updates** for new releases. The Marketplace reads the integration folder directly from the repository. See [Marketplace help](https://www.home-assistant.io/integrations/marketplace/) for details.
 
-### Manual installation and private testing
+### Manual installation
 
-Download the **install** artifact from a successful [Actions run](https://github.com/Shanksg/SwitchBot-Logger/actions) or use a [published release](https://github.com/Shanksg/SwitchBot-Logger/releases). Unpack the artifact if applicable, then verify and extract the inner `switchbot-access-X.Y.Z.zip`. Copy only `custom_components/switchbot_access` into your configuration directory under `custom_components`. On HA OS, check that `/config/custom_components/switchbot_access/manifest.json` exists. Keep the translations and brand folders. Restart Home Assistant.
+1. Open the [latest release](https://github.com/Shanksg/SwitchBot-Logger/releases/latest). Under **Assets**, download `switchbot-access-X.Y.Z.zip` and `SHA256SUMS` from that release.
+2. In the download folder, run `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Confirm the ZIP passes before extracting it.
+3. Copy the extracted `switchbot_access` folder, including `translations` and `brand`, into your Home Assistant configuration directory under `custom_components`. On Home Assistant OS, check that `/config/custom_components/switchbot_access/manifest.json` exists.
+4. Restart Home Assistant and follow [Setup](#setup).
 
 For manual upgrades, back up Home Assistant, replace the component folder, restart and refresh your browser. Keep the configuration entry to retain names. Use one installation method at a time. A Marketplace update can overwrite manually installed files.
 
@@ -43,17 +64,25 @@ To uninstall, remove the Access History entry, then uninstall through the Market
 
 ## Entities and dashboard
 
+<!-- ha-marketplace:exclude-start -->
+
+![Dashboard preview with fictional fingerprint, PIN and face unlocks followed by automatic locking](examples/history-card.svg)
+
+<!-- ha-marketplace:exclude-end -->
+
 | Entity | Purpose |
 | --- | --- |
 | Last operation | Latest action and label, credential ID or method. The `recent` attribute holds up to 20 operations, newest first. |
 | Last unlock | Latest completed unlock in the current window. Attributes include `timestamp`, `method`, `credential`, `person` and `needs_name`. |
 | Last unlock method | Method such as `pin`, `fingerprint`, `face`, `nfc`, `palm_vein` or `manual`. |
-| History status | Scan state and diagnostics including `error`, `record_count`, `scan_records`, `known_ids` and `unassigned_ids`. |
+| History status | Scan state and diagnostics including `last_success`, `error`, `record_count`, `scan_records`, `known_ids` and `unassigned_ids`. |
 | Sync PIN names | Refresh approved PIN names from SwitchBot once. Requires setup under **Configure**. |
 | Read history | Refresh up to 40 raw records, with a 45-second timeout. |
 | Find older IDs | Read up to 250 raw records, newest first. The scan times out after three minutes of Bluetooth reading. Records can be days or weeks old. Use sparingly to conserve battery. |
 
-To display the history, add a **Manual** dashboard card and paste [history-card.yaml](examples/history-card.yaml). Replace both example entity IDs with your Last operation and History status IDs. The card uses Home Assistant local time and flags stale data and unnamed slots.
+To display the history, add a **Manual** dashboard card and paste [history-card.yaml](examples/history-card.yaml). Replace both example entity IDs with your **Last operation** and **History status** IDs. The card uses Home Assistant local time and shows the number of unnamed slots.
+
+**Check freshness.** The card warns whenever **History status** differs from `ready`. It does not check the age of the last read. If an event seems missing, check the `last_success` attribute on **History status** and press **Read history**.
 
 The integration reads at startup and about five seconds after a relevant lock state change. An inconclusive automatic read can retry once after 12 seconds. Operations that leave the lock state unchanged may wait until another refresh. Contact and configuration records are filtered out. The reader combines matching unlock and latch records within six seconds. An uncertain `unlock_report` does not advance Last unlock. Labels and event meanings depend on firmware.
 
@@ -74,17 +103,21 @@ If the lock and Home Assistant clocks disagree, the confirmation shows how far t
 
 **Upgrading from 0.4.x** — Saved labels remain in place. Review them and set up PIN sync once more to link slots explicitly. Older selections based on matching numbers cannot authorize a sync.
 
-1. Use **Find older IDs** if needed and wait for **History status** to show `ready`. Sync supports a single observed keypad number and a single Keypad Vision linked to this Lock Ultra in the public inventory.
-2. Under **Configure → Set up or change PIN sync**, enter the [SwitchBot developer token and secret](https://github.com/OpenWonderLabs/SwitchBotAPI#authentication). Home Assistant makes a signed read of `https://api.switch-bot.com/v1.1/devices` to list the available passcode entries. Verify the keypad and each Bluetooth slot using its last use or **Learn next unlock**. An API ID and a Bluetooth slot can have the same number and belong to different passcodes.
+1. **Home Assistant must have seen at least one PIN slot in the lock history.** Look for an ID such as `43/pin/2` under **Configure**. If none appears, try **Find older IDs** or wait for the next normal PIN unlock and press **Read history**. Wait for **History status** to show `ready`. Sync requires one observed keypad number and a single Keypad Vision linked to this Lock Ultra in the SwitchBot inventory.
+2. Open **Configure → Set up or change PIN sync**. The first time, enter the [SwitchBot developer token and secret](https://github.com/OpenWonderLabs/SwitchBotAPI#authentication). Later visits reuse the saved credentials. Home Assistant requests the passcode list from `https://api.switch-bot.com/v1.1/devices`. Verify the keypad and each Bluetooth slot using its last use or **Learn next unlock**. An API ID and a Bluetooth slot can have the same number and belong to different passcodes.
 3. For each slot, select the verified SwitchBot passcode entry or leave **Skip**. Each entry can link to only one slot. Submitting replaces the set of links and saves the selected names and credentials. Skipping every slot cancels. Home Assistant stores the token and secret in its config entry, which may be readable in configuration files and backups. Treat these as full account API credentials. Never paste them into templates or issue reports.
-4. Press **Sync PIN names** on the access device after a rename. Each press requests the list once and updates only approved slots for the same keypad and lock. There is no scheduled or startup cloud request. The `pin_sync` attribute on **History status** shows the last button result since restart. Missing or conflicting IDs keep their labels. To include a newly observed slot, repeat the selection in Configure.
+4. Press **Sync PIN names** on the access device after a rename. Each press requests the list once and updates only approved slots for the same keypad and lock. There is no scheduled or startup cloud request. Check the `pin_sync` attribute on **History status** for the result. Reloading the integration or saving new sync settings clears that result. Missing or conflicting IDs keep their labels. To include a newly observed slot, repeat the selection in Configure.
 5. New PIN labels apply to records later than the last use Home Assistant has seen for each slot. Use **Read history** before syncing if any recent events are missing. Use **Configure → Disconnect PIN sync** to remove the stored credentials and retain all names. Choose this before replacing or rotating credentials. Earlier backups may still contain the old keys.
 
 ### Edit or import labels
 
-Under **Configure**, select an ID and save a plain display name. Leave it blank to clear it. Manual edits reset the slot's imported history. Manual edits, learning and accepted imports stop PIN sync for the affected slot. **Clear labels before reusing slots.** A slot can be reassigned and a label cannot prove identity. Use labels of 1–60 characters with at least one letter and fewer than four digits. Never include PINs, passwords, links or markup.
+**Renaming a slot?** Use [Learn next unlock](#learn-next-unlock-locally) to apply the new label from the confirmed unlock onward. A manual edit clears the slot’s saved label history and can change the name shown on earlier events in the dashboard. It leaves the lock’s own log unchanged.
 
-**Match names from app history** still accepts previously saved `SWITCHBOT-LOGS/1` blocks in the Home Assistant time zone or plain dated rows like `2025-01-02 14:35 fingerprint Guest`. Run **Find older IDs** first. Use the correct door. Plain rows skip existing names. A versioned block needs the latest use of each slot and a unique event in the same minute with the same method. Review the suggestions before saving. Old events without evidence can remain unnamed.
+To edit manually, open **Configure**, select an ID and save a plain display name. Leave it blank to clear it. Use 1–60 characters with at least one letter and fewer than four digits. Never include PINs, passwords, links or markup.
+
+Manual edits, learning and accepted imports stop PIN sync for the affected slot. **Clear labels before reusing slots.** A reassigned slot can otherwise show the previous label.
+
+**Match names from app history** accepts previously saved `SWITCHBOT-LOGS/1` blocks in the Home Assistant time zone or plain dated rows like `2025-01-02 14:35 fingerprint Guest`. Run **Find older IDs** first. Use the correct door. Plain rows skip existing names. A versioned block needs the latest use of each slot and a unique event in the same minute with the same method. Review the suggestions before saving. Old events without evidence can remain unnamed.
 
 ## Troubleshooting and privacy
 
@@ -96,35 +129,14 @@ Under **Configure**, select an ID and save a plain display name. Leave it blank 
 
 <!-- ha-marketplace:exclude-start -->
 
-## Verification and releases
+## Compatibility and testing
 
-[GitHub Actions](https://github.com/Shanksg/SwitchBot-Logger/actions) runs Hassfest, a redacted Gitleaks scan of fetched Git history, linting, tests and a Linux ZIP build. Public repositories also run the full Marketplace validation action. After making the repo public, run **Actions → Verify and prepare release → Run workflow** on main. Both validators must pass before preparing a release.
-
-For a manual install, download `switchbot-access-X.Y.Z.zip` and `SHA256SUMS` from the same [release](https://github.com/Shanksg/SwitchBot-Logger/releases). Run `shasum -a 256 -c SHA256SUMS` in the download folder before extracting. The install archive contains only the integration.
-
-For maintainers, the entity IDs, state meanings, supported attributes and import format are the compatibility surface. While the project is at 0.x, use a patch increment for fixes and a minor increment for new features or breaking changes. Document breaking changes. From 1.0.0 onward, use major for incompatible changes, minor for compatible features and patch for compatible fixes.
-
-1. For the next version, run `python -m scripts.version bump patch --note "Describe the change for users."` from the repository root. Choose `patch`, `minor` or `major`. Repeat `--note` for additional changes. Put upgrade instructions first. This updates the manifest and [changelog](CHANGELOG.md) together. Review both files in a PR.
-2. Preview the release text with `python -m scripts.version notes`. Build locally with `python scripts/package_release.py`. Verify the ZIP and checksum, then test on a physical lock before publishing.
-3. After merging, create and push an annotated tag `vX.Y.Z` matching the manifest on the reviewed main commit. Protect version tags in GitHub. Never move an existing release tag.
-4. On a public repository, a matching tag triggers a **draft** GitHub release after CI checks the tag, main ancestry and checksum. Review the attached ZIP, SHA-256 checksum, changelog entry and generated notes. Only **Publish release** makes the release available. Merging alone creates no release.
-5. To request a [catalog listing](https://contributors.home-assistant.io/marketplace/guides/catalog/), submit the repository to `hacs/default` after publishing a stable release. Include the release and both successful validation runs.
-
-## Testing and limitations
-
-With Python 3.14 in a fresh virtual environment, run the following from the repository root. The pinned packages are for development only. [Home Assistant Core 2026.12.0](https://github.com/home-assistant/core/blob/2026.12.0/pyproject.toml) and the tested 2026.12.2 both supply `probatio==0.13.0` for form schemas. The integration uses Core's version directly.
-
-```sh
-python -m pip install -r requirements-test.txt
-python -m unittest discover -s tests -v
-```
-
-The suite uses synthetic events and a temporary Home Assistant instance with a simulated Bluetooth transport. Cloud tests use simulated inventory responses. Before deploying, verify a normal unlock, automatic relock, history refresh and name persistence after reload on your own firmware.
+The automated tests use a temporary Home Assistant instance with simulated Bluetooth and SwitchBot API responses. On your own firmware, verify a normal unlock, automatic relock, history refresh and name persistence after reload.
 
 The reader relies on PySwitchbot’s private `_send_command` interface. Core updates may require changes. Protocol references include the [SwitchBot Ledger notes](https://github.com/marl1w/switchbot-ledger-ha/blob/main/docs/protocol.md), [Lock Ultra samples](https://github.com/hacker-home-chile/ha-switchbot-lock-logs/issues/3) and [another Bluetooth decoder](https://github.com/KifKick/ha-switchbot-ble/blob/main/custom_components/ha_switchbot_ble/sbble/devices/locks/lock_history.py).
 
 ## Contributing and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, testing, privacy guidance and pull requests. Maintained by [@Shanksg](https://github.com/Shanksg) under the [MIT License](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing, privacy guidance, pull requests and the [release process](CONTRIBUTING.md#verification-and-releases). Maintained by [@Shanksg](https://github.com/Shanksg) under the [MIT License](LICENSE).
 
 <!-- ha-marketplace:exclude-end -->

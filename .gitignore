@@ -22,6 +22,7 @@
 !/examples/
 /examples/*
 !/examples/history-card.yaml
+!/examples/history-card.svg
 !/.github/
 /.github/*
 !/.github/CODEOWNERS
