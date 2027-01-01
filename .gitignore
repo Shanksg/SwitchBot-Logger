@@ -3,6 +3,8 @@
 /*
 !/.gitignore
 !/README.md
+!/CHANGELOG.md
+!/LICENSE
 !/hacs.json
 !/requirements-test.txt
 !/custom_components/
@@ -11,15 +13,14 @@
 !/tests/
 /tests/*
 !/tests/test_core.py
+!/tests/test_sync.py
 !/tests/test_history.py
 !/tests/test_matching.py
 !/tests/test_import.py
 !/tests/test_release.py
-!/tests/test_export.py
 !/examples/
 /examples/*
 !/examples/history-card.yaml
-!/mac-import/
 !/.github/
 /.github/*
 !/.github/workflows/
@@ -54,3 +55,19 @@ __pycache__/
 .pytest_cache/
 dist/
 build/
+
+# Keep private import samples and local builds out of distributable paths.
+/custom_components/switchbot_access/*
+!/custom_components/switchbot_access/*.py
+!/custom_components/switchbot_access/manifest.json
+!/custom_components/switchbot_access/translations/
+!/custom_components/switchbot_access/brand/
+/custom_components/switchbot_access/translations/*
+!/custom_components/switchbot_access/translations/*.json
+/custom_components/switchbot_access/brand/*
+!/custom_components/switchbot_access/brand/*.png
+
+!/scripts/
+/scripts/*
+!/scripts/package_release.py
+!/scripts/version.py

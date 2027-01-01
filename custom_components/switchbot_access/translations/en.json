@@ -1,0 +1,140 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Read Lock Ultra history",
+        "description": "Choose the lock already configured in SwitchBot Bluetooth. History and your labels will be visible in Home Assistant.",
+        "data": {
+          "lock": "Lock"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This lock already has access history.",
+      "no_lock": "Add a Lock Ultra to SwitchBot Bluetooth and enable its lock entity first."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Keypad credentials ({count})",
+        "description": "Learn a name during an unlock, manage optional PIN sync, edit a saved ID or match dated rows. Times use your Home Assistant time zone.",
+        "data": {
+          "credential": "ID · name · last used"
+        }
+      },
+      "manual": {
+        "title": "Name a keypad credential",
+        "description": "Editing **{credential}**. Leave the name blank to remove the label. Never enter a PIN.",
+        "data": {
+          "name": "Display name"
+        }
+      },
+      "match": {
+        "title": "Match names from app history",
+        "description": "Paste dated rows for this lock in Home Assistant local time or a saved SWITCHBOT-LOGS/1 block. Run Find older IDs first if needed. Never paste PINs.",
+        "data": {
+          "rows": "SwitchBot log export or dated display name rows"
+        }
+      },
+      "review": {
+        "title": "Check proposed labels",
+        "description": "Check the lock and the proposed names. New labels are selected. Select a replacement only if you recognize the change. Future unlocks with that same slot will use its saved name, even if the slot is reused. Skipped rows or conflicts · {skipped}.",
+        "data": {
+          "apply": "Labels to save"
+        }
+      },
+      "learn": {
+        "title": "Learn next unlock",
+        "description": "Choose a method and select or type a display name. Wait for the next screen before using the keypad. This only labels an existing credential in Home Assistant. Never type a PIN.",
+        "data": {
+          "name": "Display name",
+          "method": "Unlock method"
+        }
+      },
+      "detect": {
+        "title": "Ready for one unlock",
+        "description": "You have two minutes to unlock, check the history and confirm the match. If leaving via the inside button, wait for the door to lock again. Use the selected {method} credential once. Wait a few seconds, then submit to check the lock history."
+      },
+      "clock_retry": {
+        "title": "Could not verify the unlock time",
+        "description": "Home Assistant could not verify a newer unlock. Check the lock clock. If you recently set it back, wait until it passes this slot’s last recorded time. Restart learning and wait for Ready before using the keypad again.",
+        "data": {
+          "retry": "Next step"
+        }
+      },
+      "confirm_learn": {
+        "title": "Confirm the detected unlock",
+        "description": "Check the slot, time and name. Confirm only if this was your expected unlock and the original two-minute window is still open. A new name replaces the current label for future unlocks and stops PIN sync for this slot.",
+        "data": {
+          "confirm": "Save this match?"
+        }
+      },
+      "pins": {
+        "title": "Set up PIN sync",
+        "description": "Optional. Home Assistant will request the SwitchBot device list now. Only approved PIN slots can sync. If you confirm, Home Assistant will store the developer token and secret in its configuration and they may appear in backups. Never enter a door PIN or password.",
+        "data": {
+          "token": "Developer token",
+          "secret": "Developer secret"
+        }
+      },
+      "follow": {
+        "title": "Link Bluetooth slots to SwitchBot passcodes",
+        "description": "Keypad Vision ending in {pad}. Choose a verified passcode entry for each slot you want to sync. Matching numbers alone cannot identify a slot. If unsure, skip it and use Learn next unlock first. Submit to replace your links and save the selected names and developer credentials. Skipping every slot cancels. Check your links again after reassigning a slot."
+      },
+      "disconnect": {
+        "title": "Disconnect PIN sync",
+        "description": "Submit to remove the saved developer credentials and stop following all PIN slots. Your labels will stay in Home Assistant."
+      }
+    },
+    "abort": {
+      "no_credentials": "No IDs found yet. Press Find older IDs on the access device and check History status.",
+      "scanning": "Wait for Find older IDs to finish, then reopen Configure.",
+      "unchanged": "All matched IDs already have these names. Other IDs may still need a more recent app log or a longer history scan.",
+      "history_changed": "History changed or a scan did not finish. Run Find older IDs, wait for ready, then repeat the import.",
+      "cancelled": "No changes saved.",
+      "learn_ambiguous": "Could not verify a single keypad unlock. Start again with the door locked and use only the selected credential once.",
+      "learn_method": "The unlock used a different method. Start again and use the method you selected.",
+      "learn_failed": "Could not read Bluetooth history. Wait for History status to show ready and try again.",
+      "learn_expired": "The learning window expired. Start again.",
+      "sync_failed": "Could not read the SwitchBot device list. Check the developer credentials and network connection.",
+      "sync_pair": "Sync needs one observed keypad number and a single matching Keypad Vision paired with this lock. Check the pairing and wait for scans to finish.",
+      "sync_empty": "No observed PIN slots or usable SwitchBot passcode names. Check the keypad, then try Find older IDs or Learn next unlock."
+    },
+    "error": {
+      "duplicate_pin": "Each SwitchBot passcode entry can be linked to only one Bluetooth slot.",
+      "invalid_rows": "Use a saved log block or up to 500 YYYY-MM-DD HH:MM method name rows. Use plain display labels of 1–60 characters with a letter and fewer than four digits. Never include PINs.",
+      "no_matches": "No unique matches. Check the lock and time zone. Load each ID’s latest unlock in the app, run Find older IDs and retry.",
+      "invalid_zone": "Use a log block with the same time zone as Home Assistant.",
+      "invalid_name": "Use a plain display label with at least one letter and fewer than four digits. Do not enter a PIN, link or markup.",
+      "learn_wait": "No completed unlock yet. Wait a few seconds and submit again without unlocking twice."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_operation": {
+        "name": "Last operation"
+      },
+      "last_unlock": {
+        "name": "Last unlock"
+      },
+      "last_unlock_method": {
+        "name": "Last unlock method"
+      },
+      "history_status": {
+        "name": "History status"
+      }
+    },
+    "button": {
+      "read_history": {
+        "name": "Read history"
+      },
+      "find_older_ids": {
+        "name": "Find older IDs"
+      },
+      "sync_pins": {
+        "name": "Sync PIN names"
+      }
+    }
+  }
+}
