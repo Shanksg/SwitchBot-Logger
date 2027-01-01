@@ -1,17 +1,24 @@
 {
   "domain": "switchbot_access",
   "name": "SwitchBot Access History",
+  "categories": [
+    "security_safety.locks_access"
+  ],
   "codeowners": [
     "@Shanksg"
   ],
   "config_flow": true,
+  "connectivity": [
+    "bluetooth",
+    "cloud"
+  ],
   "dependencies": [
     "switchbot"
   ],
+  "documentation": "https://github.com/Shanksg/SwitchBot-Logger",
   "integration_type": "device",
   "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Shanksg/SwitchBot-Logger/issues",
   "requirements": [],
-  "version": "0.5.1",
-  "documentation": "https://github.com/Shanksg/SwitchBot-Logger",
-  "issue_tracker": "https://github.com/Shanksg/SwitchBot-Logger/issues"
+  "version": "0.5.2"
 }

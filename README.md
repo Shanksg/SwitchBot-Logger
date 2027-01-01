@@ -6,21 +6,40 @@ This is an independent, experimental project. It reads local history and can opt
 
 ## What you need
 
-- **Home Assistant Core** with the built-in [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/) and [SwitchBot Bluetooth](https://www.home-assistant.io/integrations/switchbot/) integrations. The test environment uses Core 2026.12.2 with PySwitchbot 3.8.4. Other combinations are unverified.
+- **Home Assistant Core 2026.12.0 or later** with the built-in [Bluetooth](https://www.home-assistant.io/integrations/bluetooth/) and [SwitchBot Bluetooth](https://www.home-assistant.io/integrations/switchbot/) integrations. The test environment uses Core 2026.12.2 with PySwitchbot 3.8.4. Other combinations are unverified.
 - **Lock Ultra** configured in SwitchBot Bluetooth with an enabled, working lock entity. Cloud or Matter alone cannot provide this connection. Other lock models, including Ultra Max, are outside the tested scope.
 - **A local Bluetooth adapter or proxy that can make active connections** within range. Receiving advertisements alone is insufficient. For local discovery enable active scanning, or use SwitchBot account discovery if the scanner is passive. A proxy must also have a free connection slot.
 - **Optional keypad** paired with the lock for keypad unlock methods. Development used Keypad Vision. No additional Home Assistant keypad entry is needed to read the lock history.
 - **One custom integration** from this repo. No additional custom probe, Python package, developer token, SwitchBot hub or Mac is required for ordinary use. Only the optional PIN sync needs a SwitchBot developer token, secret and internet access.
 
+<!-- ha-marketplace:exclude-start -->
+
+## Install
+
+### Home Assistant Marketplace
+
+[![Open SwitchBot Access History in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Shanksg&repository=SwitchBot-Logger&category=integration)
+
+The link works once the repository is public. To install before catalog listing, sign in as a Home Assistant administrator and open **Settings → Marketplace → Add from link**. Connect GitHub if prompted, enter `Shanksg/SwitchBot-Logger`, select **Integration** and install. Restart if prompted, then follow **Setup** below.
+
+Keep GitHub connected for updates to custom repositories. Check **Settings → Updates** for new releases. The Marketplace reads the integration folder directly from the repository. See [Marketplace help](https://www.home-assistant.io/integrations/marketplace/) for details.
+
+### Manual installation and private testing
+
+Download the **install** artifact from a successful [Actions run](https://github.com/Shanksg/SwitchBot-Logger/actions) or use a [published release](https://github.com/Shanksg/SwitchBot-Logger/releases). Unpack the artifact if applicable, then verify and extract the inner `switchbot-access-X.Y.Z.zip`. Copy only `custom_components/switchbot_access` into your configuration directory under `custom_components`. On HA OS, check that `/config/custom_components/switchbot_access/manifest.json` exists. Keep the translations and brand folders. Restart Home Assistant.
+
+For manual upgrades, back up Home Assistant, replace the component folder, restart and refresh your browser. Keep the configuration entry to retain names. Use one installation method at a time. A Marketplace update can overwrite manually installed files.
+
+<!-- ha-marketplace:exclude-end -->
+
 ## Setup
 
 1. In **Settings → Devices & services**, set up Bluetooth. If needed, add **SwitchBot Bluetooth** and choose the lock. Complete the [encrypted device setup](https://www.home-assistant.io/integrations/switchbot/#adding-encrypted-switchbot-devices) there. OAuth, SwitchBot account login and manual key setup are handled by the built-in integration. Never enter these credentials in SwitchBot Access History.
 2. Confirm that the built-in lock entity reflects a normal state change. Close the device view in the SwitchBot app. Disable any older custom readers for this lock because simultaneous readers can move the history cursor. Keep the built-in integration enabled.
-3. Download and extract the source ZIP for the version you want. Copy only `custom_components/switchbot_access` into your Home Assistant configuration directory under `custom_components`. Check that `/config/custom_components/switchbot_access/manifest.json` exists on HA OS. Keep the translations and brand folders. Restart Home Assistant.
-4. Open **Settings → Devices & services → Add integration → SwitchBot Access History**. Choose the Lock Ultra. Repeat for each supported lock. Each lock keeps its own history and names.
-5. On the new access device, wait for **History status** to show `ready`. After the next normal unlock, check the time and method against the lock’s log. Try **Read history** if needed. There is no need to operate the door for setup.
+3. Open **Settings → Devices & services → Add integration → SwitchBot Access History**. Choose the Lock Ultra. Repeat for each supported lock. Each lock keeps its own history and names.
+4. On the new access device, wait for **History status** to show `ready`. After the next normal unlock, check the time and method against the lock’s log. Try **Read history** if needed. There is no need to operate the door for setup.
 
-For upgrades, back up Home Assistant, replace the component folder, restart and refresh your browser. Keep the existing configuration entry to retain names. To uninstall, remove the Access History entry, remove its component folder and restart. The built-in SwitchBot Bluetooth entry can stay in place.
+To uninstall, remove the Access History entry, then uninstall through the Marketplace or remove the manually installed component folder and restart. The built-in SwitchBot Bluetooth entry can stay in place.
 
 ## Entities and dashboard
 
@@ -75,18 +94,21 @@ Under **Configure**, select an ID and save a plain display name. Leave it blank 
 - **Privacy** — users with entity access can see times, labels and slot IDs. Home Assistant stores the latest observed time per ID and saves labels and up to 250 matched event times and labels per renamed or imported ID in entry options. The recent list is excluded from Recorder, but other states, attributes, logs and backups may retain personal data. Protect access to Home Assistant and backups.
 - **Reporting problems** — include Core and firmware versions, the status error and method. Remove names, timestamps, addresses, IDs, PINs, keys and account information. Never post raw logs, screenshots of access history, exports or diagnostics without reviewing and redacting them.
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Verification and releases
 
-[GitHub Actions](https://github.com/Shanksg/SwitchBot-Logger/actions) runs a redacted Gitleaks scan of fetched Git history, linting and tests on pull requests to main, pushes to main and version tags. Linux builds the install ZIP. The release job is skipped for pull requests and branch pushes.
+[GitHub Actions](https://github.com/Shanksg/SwitchBot-Logger/actions) runs Hassfest, a redacted Gitleaks scan of fetched Git history, linting, tests and a Linux ZIP build. Public repositories also run the full Marketplace validation action. After making the repo public, run **Actions → Verify and prepare release → Run workflow** on main. Both validators must pass before preparing a release.
 
 For a manual install, download `switchbot-access-X.Y.Z.zip` and `SHA256SUMS` from the same [release](https://github.com/Shanksg/SwitchBot-Logger/releases). Run `shasum -a 256 -c SHA256SUMS` in the download folder before extracting. The install archive contains only the integration.
 
 For maintainers, the entity IDs, state meanings, supported attributes and import format are the compatibility surface. While the project is at 0.x, use a patch increment for fixes and a minor increment for new features or breaking changes. Document breaking changes. From 1.0.0 onward, use major for incompatible changes, minor for compatible features and patch for compatible fixes.
 
-1. Update `version` in `custom_components/switchbot_access/manifest.json` in a reviewed PR. Use stable SemVer with no leading zeros, prerelease suffix or build metadata.
-2. Test the package locally with `python scripts/package_release.py`. Check the ZIP and checksum in `dist/`. Merge the PR after the checks pass.
-3. From an up-to-date main checkout, create an annotated tag named `vX.Y.Z` matching the manifest, then push that tag explicitly. Only tag reviewed commits. Restrict release tag creation to trusted maintainers in repository settings.
-4. The workflow checks the tag against the manifest, verifies the tagged commit belongs to main and publishes the tested archive, checksum and generated release notes. No extra GitHub token is required. Never move an existing release tag.
+1. For the next version, run `python -m scripts.version bump patch --note "Describe the change for users."` from the repository root. Choose `patch`, `minor` or `major`. Repeat `--note` for additional changes. Put upgrade instructions first. This updates the manifest and [changelog](CHANGELOG.md) together. Review both files in a PR.
+2. Preview the release text with `python -m scripts.version notes`. Build locally with `python scripts/package_release.py`. Verify the ZIP and checksum, then test on a physical lock before publishing.
+3. After merging, create and push an annotated tag `vX.Y.Z` matching the manifest on the reviewed main commit. Protect version tags in GitHub. Never move an existing release tag.
+4. On a public repository, a matching tag triggers a **draft** GitHub release after CI checks the tag, main ancestry and checksum. Review the attached ZIP, SHA-256 checksum, changelog entry and generated notes. Only **Publish release** makes the release available. Merging alone creates no release.
+5. To request a [catalog listing](https://contributors.home-assistant.io/marketplace/guides/catalog/), submit the repository to `hacs/default` after publishing a stable release. Include the release and both successful validation runs.
 
 ## Testing and limitations
 
@@ -100,3 +122,7 @@ python -m unittest discover -s tests -v
 The suite uses synthetic events and a temporary Home Assistant instance with a simulated Bluetooth transport. Cloud tests use simulated inventory responses. Before deploying, verify a normal unlock, automatic relock, history refresh and name persistence after reload on your own firmware.
 
 The reader relies on PySwitchbot’s private `_send_command` interface. Core updates may require changes. Protocol references include the [SwitchBot Ledger notes](https://github.com/marl1w/switchbot-ledger-ha/blob/main/docs/protocol.md), [Lock Ultra samples](https://github.com/hacker-home-chile/ha-switchbot-lock-logs/issues/3) and [another Bluetooth decoder](https://github.com/KifKick/ha-switchbot-ble/blob/main/custom_components/ha_switchbot_ble/sbble/devices/locks/lock_history.py).
+
+Released under the [MIT License](LICENSE).
+
+<!-- ha-marketplace:exclude-end -->

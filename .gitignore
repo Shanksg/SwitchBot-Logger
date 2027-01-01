@@ -3,6 +3,8 @@
 /*
 !/.gitignore
 !/README.md
+!/CHANGELOG.md
+!/LICENSE
 !/hacs.json
 !/requirements-test.txt
 !/custom_components/
@@ -68,3 +70,4 @@ build/
 !/scripts/
 /scripts/*
 !/scripts/package_release.py
+!/scripts/version.py

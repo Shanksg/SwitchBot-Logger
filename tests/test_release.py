@@ -51,6 +51,48 @@ class TestRelease(unittest.TestCase):
 
 
 class ReleasePackageTests(unittest.TestCase):
+    def test_marketplace_source_and_version(self):
+        from scripts.version import release_notes
+
+        metadata = json.loads((ROOT / "hacs.json").read_text())
+        manifest = json.loads((COMPONENT / "manifest.json").read_text())
+        self.assertEqual(metadata["name"], manifest["name"])
+        self.assertFalse(metadata.get("zip_release"))
+        self.assertFalse(metadata.get("content_in_root"))
+        self.assertTrue(release_notes(ROOT, manifest["version"]))
+
+    def test_version_bump_and_notes(self):
+        import tempfile
+        from scripts.version import bump, release_notes
+
+        for level, expected in (
+            ("patch", "0.5.10"),
+            ("minor", "0.6.0"),
+            ("major", "1.0.0"),
+        ):
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                component = root / COMPONENT.relative_to(ROOT)
+                component.mkdir(parents=True)
+                manifest = component / "manifest.json"
+                manifest.write_text('{"version": "0.5.9", "domain": "example"}')
+                log = root / "CHANGELOG.md"
+                log.write_text("# Changelog\n\n## 0.5.9\n\n- Old note.\n")
+                self.assertEqual(bump(root, level, ["First.", "Second."]), expected)
+                self.assertEqual(
+                    json.loads(manifest.read_text()),
+                    {"version": expected, "domain": "example"},
+                )
+                self.assertEqual(release_notes(root, expected), "- First.\n- Second.")
+                self.assertIn("## 0.5.9\n\n- Old note.", log.read_text())
+                with self.assertRaises(ValueError):
+                    release_notes(root, "0.5.9")
+                previous = manifest.read_bytes(), log.read_bytes()
+                for invalid in ([], [" "], ["Note\n## 8.0.0"]):
+                    with self.assertRaises(ValueError):
+                        bump(root, "patch", invalid)
+                self.assertEqual(previous, (manifest.read_bytes(), log.read_bytes()))
+
     def test_stable_semver_and_tag_agreement(self):
         from scripts.package_release import check_version
 
