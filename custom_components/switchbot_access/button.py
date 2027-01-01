@@ -4,7 +4,7 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError
 
-from .sync import SyncError, apply_pins, candidates
+from .sync import SyncError, apply_pins, observed_pins, pin_inventory
 
 PARALLEL_UPDATES = 1
 
@@ -58,14 +58,14 @@ class SyncPins(ReadHistory):
         history = self.history
         entry = history.entry
         auth = entry.data.get("pin_sync")
-        slots = entry.options.get("follow_pins", [])
-        if not auth or not slots:
+        links = entry.options.get("pin_links")
+        if not auth or not auth.get("binding") or not links:
             raise HomeAssistantError(
-                "Open Configure → Set up or change PIN sync and approve the slots to follow."
+                "Open Configure → Set up or change PIN sync and link each slot to a passcode entry."
             )
         before = entry.options
         try:
-            _, labels = await candidates(history, auth)
+            _, labels = await pin_inventory(history, auth)
             if (
                 entry.state is not ConfigEntryState.LOADED
                 or entry.runtime_data is not history
@@ -73,22 +73,22 @@ class SyncPins(ReadHistory):
                 or entry.options is not before
             ):
                 raise SyncError("sync_failed")
-            options = apply_pins(history, slots, labels)
+            options = apply_pins(history, links, labels)
         except SyncError as err:
             history.pin_result = {"status": str(err)}
             history.async_update_listeners()
             raise HomeAssistantError(
                 "PIN sync failed. Check History status and review the sync settings in Configure."
             ) from None
+        matched = {key for key, api_id in links.items() if api_id in labels}
         history.pin_result = {
             "status": "ready",
-            "matched": len(set(slots) & labels.keys()),
+            "matched": len(matched),
             "changed": sum(
-                labels[k] != before.get("names", {}).get(k)
-                for k in set(slots) & labels.keys()
+                labels[links[k]] != before.get("names", {}).get(k) for k in matched
             ),
-            "missing": len(set(slots) - labels.keys()),
-            "pending": len(labels.keys() - set(slots)),
+            "missing": len(links) - len(matched),
+            "pending": len(observed_pins(history) - links.keys()),
         }
         if options != before:
             history.hass.config_entries.async_update_entry(entry, options=options)

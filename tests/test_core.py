@@ -248,15 +248,19 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
         self.assertIn("PIN | Sam", Template(template, hass).async_render(strict=True))
         # Only the longer manual scan can reach this palm slot. The existing
         # head must not stop the scan or the subsequent short refresh.
-        earlier = row("2b0800000000", kind=2, flags=0, seconds=-100)
+        earlier = row("2b0800000000", kind=2, flags=0, seconds=-86400)
         nfc = row("2b0203000000", kind=2, flags=0, seconds=-80)
         records = batch + [row(kind=3, seconds=-i) for i in range(44)] + [nfc, earlier]
         send.side_effect = [b"\1", *(b"\1" + r for r in records), END]
-        await hass.services.async_call(
-            "button", "press", {"entity_id": ids["find_older_ids"]}, blocking=True
-        )
-        history = entry.runtime_data
-        await history.scan_task
+        with patch(
+            "custom_components.switchbot_access.asyncio", wraps=asyncio
+        ) as runtime:
+            await hass.services.async_call(
+                "button", "press", {"entity_id": ids["find_older_ids"]}, blocking=True
+            )
+            history = entry.runtime_data
+            await history.scan_task
+            runtime.timeout.assert_called_once_with(180)
         self.assertEqual(state("history_status").attributes["scan_records"], 56)
         self.assertEqual(state("history_status").attributes["known_ids"], 5)
         self.assertEqual(state("history_status").attributes["record_count"], 40)
@@ -531,7 +535,7 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
         parent.runtime_data.device.get_address = lambda: "02:00:00:00:00:01"
         with patch(
             "custom_components.switchbot_access.sync.fetch_pins",
-            return_value=("020000000002", {"11": "Account", "10": "Different method"}),
+            return_value=("020000000002", {"11": "Wrong", "801": "Account"}),
         ) as fetch:
             with self.assertRaises(HomeAssistantError):
                 await sync()
@@ -544,22 +548,34 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(
                 all(f["selector"]["text"]["type"] == "password" for f in inputs)
             )
-            follow = await submit(
-                form, {"token": "fixture-only", "secret": "fixture-only"}
-            )
-            self.assertEqual(follow["step_id"], "follow", follow)
-            self.assertNotIn("pin_sync", entry.data)
-            self.assertEqual(follow["data_schema"]({})["apply"], [])
-            await submit(follow, {"apply": ["43/pin/11"]})
+            with patch.dict(
+                entry.runtime_data.seen, {"43/pin/12": "2026-01-02T00:00:00+00:00"}
+            ):
+                follow = await submit(
+                    form, {"token": "fixture-only", "secret": "fixture-only"}
+                )
+                self.assertEqual(follow["step_id"], "follow", follow)
+                self.assertEqual(
+                    follow["data_schema"]({}), {"slot_11": "skip", "slot_12": "skip"}
+                )
+                retry = await submit(follow, {"slot_11": "801", "slot_12": "801"})
+                self.assertEqual(retry["errors"]["base"], "duplicate_pin")
+                self.assertNotIn("pin_sync", entry.data)
+                await submit(retry, {"slot_11": "801"})
+            self.assertEqual(entry.options["pin_links"], {"43/pin/11": "801"})
             self.assertEqual(entry.options["names"]["43/pin/11"], "Account")
             self.assertNotIn("fixture-only", str(entry.options))
             self.assertTrue(await entries.async_reload(entry.entry_id))
             fetch.assert_awaited_once()
-            fetch.return_value = ("020000000003", {"11": "Other keypad"})
+            fetch.return_value = ("020000000003", {"801": "Other keypad"})
             with self.assertRaises(HomeAssistantError):
                 await sync()
             self.assertEqual(entry.options["names"]["43/pin/11"], "Account")
-            fetch.return_value = ("020000000002", {"11": "Changed", "10": "Wrong"})
+            fetch.return_value = ("020000000002", {"11": "Wrong"})
+            with self.assertRaises(HomeAssistantError):
+                await sync()
+            self.assertEqual(entry.options["names"]["43/pin/11"], "Account")
+            fetch.return_value = ("020000000002", {"801": "Changed", "11": "Wrong"})
             await sync()
             await hass.async_block_till_done()
             self.assertEqual(entry.options["names"]["43/pin/11"], "Changed")
@@ -569,11 +585,19 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
             )
             self.assertNotIn("fixture-only", str(state("history_status").attributes))
             await submit(await configure("43/pin/11"), {"name": "Local"})
+            self.assertFalse(entry.options.get("pin_links"))
+            # Legacy slot lists cannot authorize sync, even when IDs coincide.
+            entries.async_update_entry(
+                entry, options={**entry.options, "follow_pins": ["43/pin/11"]}
+            )
+            fetch.reset_mock()
             with self.assertRaises(HomeAssistantError):
                 await sync()
+            fetch.assert_not_called()
             self.assertEqual(entry.options["names"]["43/pin/11"], "Local")
             await submit(await configure("disconnect"), {})
             self.assertNotIn("pin_sync", entry.data)
+            self.assertNotIn("follow_pins", entry.options)
             self.assertEqual(entry.options["names"]["43/pin/11"], "Local")
         self.assertTrue(await entries.async_unload(entry.entry_id))
 

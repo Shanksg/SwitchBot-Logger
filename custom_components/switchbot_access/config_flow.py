@@ -8,7 +8,14 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from . import DOMAIN, lock_entity
-from .sync import SyncError, apply_pins, candidates, learn_event, update_names
+from .sync import (
+    SyncError,
+    apply_pins,
+    observed_pins,
+    pin_inventory,
+    learn_event,
+    update_names,
+)
 from .matching import (
     EXPORT_PREFIX,
     ZoneMismatch,
@@ -74,8 +81,11 @@ def match_snapshot(history, events):
 
 
 def detach_pin(options, key):
-    if key in options.get("follow_pins", []):
-        options["follow_pins"] = [k for k in options["follow_pins"] if k != key]
+    options.pop("follow_pins", None)
+    if key in options.get("pin_links", {}):
+        links = dict(options["pin_links"])
+        del links[key]
+        options["pin_links"] = links
 
 
 def detach_sync(options, key):
@@ -326,55 +336,74 @@ class NamesFlow(config_entries.OptionsFlow):
         history = entry.runtime_data
         self.original = dict(entry.options.get("names", {}))
         self.original_auth = entry.data.get("pin_sync")
+        self.original_links = dict(entry.options.get("pin_links", {}))
         try:
-            binding, self.proposals = await candidates(history, auth)
+            binding, self.api_labels = await pin_inventory(history, auth)
         except SyncError as err:
             return self.async_abort(reason=str(err))
         self.deadline = time.monotonic() + 300
         self.auth = {**auth, "binding": binding}
+        self.pin_fields = {
+            f"slot_{key.split('/')[-1]}": key for key in sorted(observed_pins(history))
+        }
         return await self.async_step_follow()
 
     async def async_step_follow(self, user_input=None):
         entry = self.config_entry
+        if (
+            entry.state is not config_entries.ConfigEntryState.LOADED
+            or time.monotonic() > self.deadline
+            or entry.runtime_data.scanning
+            or self.original != entry.options.get("names", {})
+            or self.original_links != entry.options.get("pin_links", {})
+            or self.original_auth != entry.data.get("pin_sync")
+            or {key.split("/")[0] for key in entry.runtime_data.seen}
+            != {self.auth["binding"]["prefix"]}
+            or set(self.pin_fields.values()) != observed_pins(entry.runtime_data)
+        ):
+            return self.async_abort(reason="history_changed")
+        errors = {}
         if user_input is not None:
-            selected = set(user_input["apply"])
-            if not selected or not selected <= self.proposals.keys():
+            links = {
+                key: user_input[field]
+                for field, key in self.pin_fields.items()
+                if user_input.get(field, "skip") != "skip"
+            }
+            if not links or not set(links.values()) <= self.api_labels.keys():
                 return self.async_abort(reason="cancelled")
-            if (
-                entry.state is not config_entries.ConfigEntryState.LOADED
-                or time.monotonic() > self.deadline
-                or entry.runtime_data.scanning
-                or self.original != entry.options.get("names", {})
-                or self.original_auth != entry.data.get("pin_sync")
-                or {key.split("/")[0] for key in entry.runtime_data.seen}
-                != {self.auth["binding"]["prefix"]}
-            ):
-                return self.async_abort(reason="history_changed")
-            options = apply_pins(entry.runtime_data, selected, self.proposals)
-            entry.runtime_data.pin_result = None
-            self.hass.config_entries.async_update_entry(
-                entry, data={**entry.data, "pin_sync": self.auth}
-            )
-            return self.async_create_entry(title="", data=options)
+            if len(set(links.values())) != len(links):
+                errors["base"] = "duplicate_pin"
+            else:
+                options = apply_pins(entry.runtime_data, links, self.api_labels)
+                entry.runtime_data.pin_result = None
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, "pin_sync": self.auth}
+                )
+                return self.async_create_entry(title="", data=options)
         names = safe_names(entry.options)
-        choices = [
-            {"value": k, "label": f"{k} · {names.get(k, 'Unassigned')} → {v}"}
-            for k, v in self.proposals.items()
-        ]
+        schema = {}
+        for field, key in self.pin_fields.items():
+            current = names.get(key, "Unassigned")
+            previous = self.original_links.get(key)
+            default = previous if previous in self.api_labels else "skip"
+            slot = f"{key} · {current} · {local_minute(entry.runtime_data.seen[key])}"
+            choices = [{"value": "skip", "label": f"{slot} · Skip"}]
+            choices.extend(
+                {"value": api_id, "label": f"{key} → {label} (API ID {api_id})"}
+                for api_id, label in self.api_labels.items()
+            )
+            schema[probatio.Required(field, default=default)] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=choices,
+                    sort=False,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
         return self.async_show_form(
             step_id="follow",
+            errors=errors,
             description_placeholders={"pad": self.auth["binding"]["pad"][-4:]},
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required("apply", default=[]): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=choices,
-                            multiple=True,
-                            mode=selector.SelectSelectorMode.LIST,
-                        )
-                    )
-                }
-            ),
+            data_schema=probatio.Schema(schema),
         )
 
     async def async_step_disconnect(self, user_input=None):
@@ -385,6 +414,7 @@ class NamesFlow(config_entries.OptionsFlow):
             self.hass.config_entries.async_update_entry(entry, data=data)
             options = dict(entry.options)
             options.pop("follow_pins", None)
+            options.pop("pin_links", None)
             return self.async_create_entry(title="", data=options)
         return self.async_show_form(
             step_id="disconnect", data_schema=probatio.Schema({})

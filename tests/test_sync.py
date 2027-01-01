@@ -151,13 +151,42 @@ class PinTest(unittest.IsolatedAsyncioTestCase):
                     scan_events=[],
                 )
                 for name in ("First rename", "Second rename"):
-                    entry.options = apply_pins(history, [key], {key: name})
+                    entry.options = apply_pins(history, {key: "801"}, {"801": name})
                     labeled = labeled_events(
                         operations([future, latest], {}), entry.options
                     )
                     self.assertEqual([e["person"] for e in labeled], [name, "Original"])
 
+    def test_crossed_pin_ids_and_invalid_links(self):
+        a, b = "43/pin/11", "43/pin/12"
+        labels = {"11": "First", "12": "Second"}
+        history = SimpleNamespace(
+            entry=SimpleNamespace(options={}),
+            seen=dict.fromkeys([a, b, "43/face/11"], "2026-01-01T00:00:00+00:00"),
+            events=[],
+            scan_events=[],
+        )
+        links = {a: "12", b: "11"}
+        self.assertEqual(
+            apply_pins(history, links, labels)["names"], {a: "Second", b: "First"}
+        )
+        self.assertEqual(
+            apply_pins(history, links, {"11": "First"})["names"], {b: "First"}
+        )
+        for invalid in (
+            {a: "11", b: "11"},
+            {"43/face/11": "11"},
+            {"44/pin/11": "11"},
+            {a: "99"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(SyncError):
+                apply_pins(history, invalid, labels)
+
     def test_only_unique_pin_names_on_paired_device(self):
+        other = dict(DEVICE, keyList=[{"id": 801, "name": "Separate API record"}])
+        self.assertEqual(
+            pin_labels([other], LOCK), (PAD, {"801": "Separate API record"})
+        )
         self.assertEqual(
             pin_labels([DEVICE], LOCK), (PAD, {"11": "Guest", "12": "Helper"})
         )

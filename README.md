@@ -32,7 +32,7 @@ For upgrades, back up Home Assistant, replace the component folder, restart and 
 | History status | Scan state and diagnostics including `error`, `record_count`, `scan_records`, `known_ids` and `unassigned_ids`. |
 | Sync PIN names | Refresh approved PIN names from SwitchBot once. Requires setup under **Configure**. |
 | Read history | Refresh up to 40 raw records, with a 45-second timeout. |
-| Find older IDs | Read up to 250 raw records or three minutes from the newest record. Use sparingly to conserve battery. |
+| Find older IDs | Read up to 250 raw records, newest first. The scan times out after three minutes of Bluetooth reading. Records can be days or weeks old. Use sparingly to conserve battery. |
 
 To display the history, add a **Manual** dashboard card and paste [history-card.yaml](examples/history-card.yaml). Replace both example entity IDs with your Last operation and History status IDs. The card uses Home Assistant local time and flags stale data and unnamed slots.
 
@@ -53,9 +53,11 @@ If the lock and Home Assistant clocks disagree, the confirmation shows how far t
 
 ### Optional on-demand PIN sync
 
+**Upgrading from 0.4.x** — Saved labels remain in place. Review them and set up PIN sync once more to link slots explicitly. Older selections based on matching numbers cannot authorize a sync.
+
 1. Use **Find older IDs** if needed and wait for **History status** to show `ready`. Sync supports a single observed keypad number and a single Keypad Vision linked to this Lock Ultra in the public inventory.
-2. Under **Configure → Set up or change PIN sync**, enter the [SwitchBot developer token and secret](https://github.com/OpenWonderLabs/SwitchBotAPI#authentication). Home Assistant makes a signed read of `https://api.switch-bot.com/v1.1/devices` to preview the matches. Verify the keypad and each proposed name. Numeric API IDs can differ from Bluetooth slots.
-3. Select **all** slots you want to follow, then submit to save the selection and credentials. An empty selection cancels. Home Assistant stores the token and secret in its config entry, which may be readable in configuration files and backups. Treat these as full account API credentials. Never paste them into templates or issue reports.
+2. Under **Configure → Set up or change PIN sync**, enter the [SwitchBot developer token and secret](https://github.com/OpenWonderLabs/SwitchBotAPI#authentication). Home Assistant makes a signed read of `https://api.switch-bot.com/v1.1/devices` to list the available passcode entries. Verify the keypad and each Bluetooth slot using its last use or **Learn next unlock**. An API ID and a Bluetooth slot can have the same number and belong to different passcodes.
+3. For each slot, select the verified SwitchBot passcode entry or leave **Skip**. Each entry can link to only one slot. Submitting replaces the set of links and saves the selected names and credentials. Skipping every slot cancels. Home Assistant stores the token and secret in its config entry, which may be readable in configuration files and backups. Treat these as full account API credentials. Never paste them into templates or issue reports.
 4. Press **Sync PIN names** on the access device after a rename. Each press requests the list once and updates only approved slots for the same keypad and lock. There is no scheduled or startup cloud request. The `pin_sync` attribute on **History status** shows the last button result since restart. Missing or conflicting IDs keep their labels. To include a newly observed slot, repeat the selection in Configure.
 5. New PIN labels apply to records later than the last use Home Assistant has seen for each slot. Use **Read history** before syncing if any recent events are missing. Use **Configure → Disconnect PIN sync** to remove the stored credentials and retain all names. Choose this before replacing or rotating credentials. Earlier backups may still contain the old keys.
 

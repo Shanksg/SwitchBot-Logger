@@ -133,6 +133,15 @@ class HistoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(await read_history(send, [])), 40)
         self.assertEqual(send.await_count, 41)
 
+    async def test_long_scan_limits_records_not_their_age(self):
+        rows = [row(seconds=-86400 * i) for i in range(251)]
+        send = AsyncMock(side_effect=[b"\1", *(b"\1" + r for r in rows)])
+        scanned = []
+        recent = await read_history(send, [], on_record=scanned.append)
+        self.assertEqual(scanned, rows[:250])
+        self.assertEqual(recent, rows[:40])
+        self.assertEqual(send.await_count, 251)
+
     async def test_alternate_cursor_and_empty_history(self):
         send = AsyncMock(side_effect=[b"\1", END, b"\1", b"\1" + row(), END])
         self.assertEqual(await read_history(send, []), [row()])

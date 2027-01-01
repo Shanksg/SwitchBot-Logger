@@ -79,11 +79,8 @@
         }
       },
       "follow": {
-        "title": "Choose PIN names to sync",
-        "description": "Keypad Vision ending in {pad}. Verify each match. An API ID can differ from a Bluetooth slot. Select all slots you want to follow. Submitting saves the selected names and developer credentials. Sync PIN names will update these slots on demand, even if reassigned. An empty selection cancels.",
-        "data": {
-          "apply": "Slots to follow"
-        }
+        "title": "Link Bluetooth slots to SwitchBot passcodes",
+        "description": "Keypad Vision ending in {pad}. Choose a verified passcode entry for each slot you want to sync. Matching numbers alone cannot identify a slot. If unsure, skip it and use Learn next unlock first. Submit to replace your links and save the selected names and developer credentials. Skipping every slot cancels. Check your links again after reassigning a slot."
       },
       "disconnect": {
         "title": "Disconnect PIN sync",
@@ -102,9 +99,10 @@
       "learn_expired": "The learning window expired. Start again.",
       "sync_failed": "Could not read the SwitchBot device list. Check the developer credentials and network connection.",
       "sync_pair": "Sync needs one observed keypad number and a single matching Keypad Vision paired with this lock. Check the pairing and wait for scans to finish.",
-      "sync_empty": "No unambiguous PIN names matched observed slots. Try Find older IDs or use Learn next unlock."
+      "sync_empty": "No observed PIN slots or usable SwitchBot passcode names. Check the keypad, then try Find older IDs or Learn next unlock."
     },
     "error": {
+      "duplicate_pin": "Each SwitchBot passcode entry can be linked to only one Bluetooth slot.",
       "invalid_rows": "Use a saved log block or up to 500 YYYY-MM-DD HH:MM method name rows. Use plain display labels of 1–60 characters with a letter and fewer than four digits. Never include PINs.",
       "no_matches": "No unique matches. Check the lock and time zone. Load each ID’s latest unlock in the app, run Find older IDs and retry.",
       "invalid_zone": "Use a log block with the same time zone as Home Assistant.",

@@ -119,14 +119,14 @@ def pin_labels(devices, lock):
     seen = set()
     for row in rows:
         ids = {str(row[k]) for k in ("id", "keyId") if k in row}
-        for slot in ids & seen:
-            labels.pop(slot, None)
+        for api_id in ids & seen:
+            labels.pop(api_id, None)
         repeated = bool(ids & seen)
         seen.update(ids)
         if repeated or len(ids) != 1:
             continue
-        slot = ids.pop()
-        if not re.fullmatch("0|[1-9][0-9]{0,2}", slot) or int(slot) > 255:
+        api_id = ids.pop()
+        if not re.fullmatch("0|[1-9][0-9]{0,19}", api_id):
             continue
         if row.get("type", "permanent") not in (
             "permanent",
@@ -137,7 +137,7 @@ def pin_labels(devices, lock):
             continue
         values = [row[k] for k in ("name", "keyName") if k in row]
         if values and all(v == values[0] for v in values) and valid_label(values[0]):
-            labels[slot] = values[0]
+            labels[api_id] = values[0]
     return pad, labels
 
 
@@ -179,12 +179,19 @@ async def fetch_pins(hass, token, secret, lock):
         raise SyncError("sync_failed") from None
 
 
-async def candidates(history, auth):
-    """Pair the single observed keypad number with the confirmed physical pair."""
+def observed_pins(history):
+    """Only the lock history can supply Bluetooth slots."""
+    return {key for key in history.seen if re.fullmatch(r"[0-9]+/pin/[0-9]+", key)}
+
+
+async def pin_inventory(history, auth):
+    """Check the device pair without inferring any API ID to slot links."""
     prefixes = {key.split("/")[0] for key in history.seen}
     if len(prefixes) != 1:
         raise SyncError("sync_pair")
     prefix = prefixes.pop()
+    if not observed_pins(history):
+        raise SyncError("sync_empty")
     parent = history.hass.config_entries.async_get_entry(history.entry.data["lock"])
     address = getattr(
         getattr(getattr(parent, "runtime_data", None), "device", None),
@@ -202,27 +209,28 @@ async def candidates(history, auth):
         or {k.split("/")[0] for k in history.seen} != {prefix}
     ):
         raise SyncError("sync_pair")
-    proposed = {
-        key: label
-        for slot, label in labels.items()
-        if (key := f"{prefix}/pin/{slot}") in history.seen
-    }
-    if not proposed:
+    if not labels:
         raise SyncError("sync_empty")
-    return binding, proposed
+    return binding, labels
 
 
-def apply_pins(history, selected, labels):
+def apply_pins(history, links, labels):
+    """Use only user-confirmed one-to-one links. Never infer by number."""
+    if not links.keys() <= observed_pins(history) or len(set(links.values())) != len(
+        links
+    ):
+        raise SyncError("sync_pair")
     # BLE records have whole-second precision. Start after each slot's last
     # observed use, independent of HA time or a clock correction on another slot.
     changes = {}
-    for key in selected:
-        if key in labels and key in history.seen:
+    for key, api_id in links.items():
+        if api_id in labels:
             since = datetime.fromisoformat(history.seen[key]) + timedelta(seconds=1)
-            changes[key] = (labels[key], since.isoformat())
+            changes[key] = (labels[api_id], since.isoformat())
     if not changes:
         raise SyncError("sync_empty")
     options = update_names(
         history.entry.options, changes, history.events + history.scan_events
     )
-    return {**options, "follow_pins": sorted(selected)}
+    options.pop("follow_pins", None)
+    return {**options, "pin_links": dict(links)}
