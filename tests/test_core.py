@@ -481,6 +481,16 @@ class TestCore(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await submit(detect, {}))["reason"], "learn_expired")
             clock.monotonic.side_effect = None
             self.assertNotIn("Visitor", entry.options["names"].values())
+            # An earlier use recorded before a clock correction can appear
+            # later than the current unlock. Don't offer an unsavable match.
+            detect = await learn("face")
+            clock.time.return_value = 1797403010
+            send.side_effect = [b"\1", b"\1" + row(seconds=3006), b"\1" + anchor]
+            with patch.dict(
+                entry.runtime_data.seen, {"43/face/0": "2030-01-01T00:00:00+00:00"}
+            ):
+                self.assertEqual((await submit(detect, {}))["step_id"], "clock_retry")
+            entries.options.async_abort(detect["flow_id"])
             for choice, skew in (("no", 0), ("no", -120), ("yes", 120)):
                 clock.time.return_value = 1797403002 + skew
                 detect = await learn("fingerprint")

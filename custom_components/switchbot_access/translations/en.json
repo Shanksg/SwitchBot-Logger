@@ -58,7 +58,7 @@
       },
       "clock_retry": {
         "title": "Could not verify the unlock time",
-        "description": "The lock time is outside the learning window and the history could not establish a newer event. Check the lock clock. Restart learning and wait for Ready before using the keypad again.",
+        "description": "Home Assistant could not verify a newer unlock. Check the lock clock. If you recently set it back, wait until it passes this slot’s last recorded time. Restart learning and wait for Ready before using the keypad again.",
         "data": {
           "retry": "Next step"
         }

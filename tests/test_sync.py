@@ -2,10 +2,13 @@
 
 import json
 import unittest
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from test_history import NOW, row
 from custom_components.switchbot_access.sync import (
     SyncError,
+    apply_pins,
     fetch_pins,
     learn_event,
     pin_labels,
@@ -117,7 +120,7 @@ class LearnTest(unittest.TestCase):
                 }
             },
         }
-        options = update_names(saved, {key: "Newer"}, events, events[0]["timestamp"])
+        options = update_names(saved, {key: ("Newer", events[0]["timestamp"])}, events)
         self.assertEqual(
             [e["person"] for e in labeled_events(events, options)],
             ["Newer", "Older", "Oldest"],
@@ -126,6 +129,34 @@ class LearnTest(unittest.TestCase):
 
 
 class PinTest(unittest.IsolatedAsyncioTestCase):
+    def test_pin_rename_follows_the_lock_clock_in_both_directions(self):
+        key = "43/pin/11"
+        now = int(datetime.now(UTC).timestamp())
+        for skew in (-7200, 7200):
+            with self.subTest(skew=skew):
+                seconds = now + skew - NOW
+                latest = row("2b010b000000", seconds=seconds)
+                future = row("2b010b000000", seconds=seconds + 1)
+                events = operations([latest], {})
+                entry = SimpleNamespace(options={"names": {key: "Original"}})
+                history = SimpleNamespace(
+                    entry=entry,
+                    seen={
+                        key: events[0]["timestamp"],
+                        "43/face/0": operations([row(seconds=seconds + 3600)], {})[0][
+                            "timestamp"
+                        ],
+                    },
+                    events=events,
+                    scan_events=[],
+                )
+                for name in ("First rename", "Second rename"):
+                    entry.options = apply_pins(history, [key], {key: name})
+                    labeled = labeled_events(
+                        operations([future, latest], {}), entry.options
+                    )
+                    self.assertEqual([e["person"] for e in labeled], [name, "Original"])
+
     def test_only_unique_pin_names_on_paired_device(self):
         self.assertEqual(
             pin_labels([DEVICE], LOCK), (PAD, {"11": "Guest", "12": "Helper"})

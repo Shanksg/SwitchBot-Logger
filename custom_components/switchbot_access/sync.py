@@ -8,7 +8,7 @@ import json
 import re
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime, timedelta
 
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -61,13 +61,13 @@ def learn_event(records, anchor, method, start, end):
     return event
 
 
-def update_names(options, changes, events, since):
+def update_names(options, changes: dict[str, tuple[str, str]], events):
     """Preserve prior exact evidence and visible labels across a rename."""
     names = dict(options.get("names", {}))
     imported = dict(options.get("imported", {}))
     boundaries = dict(options.get("since", {}))
     previous = labeled_events([dict(e) for e in events], options)
-    for key, label in changes.items():
+    for key, (label, since) in changes.items():
         if names.get(key) == label:
             continue
         evidence = dict(imported.get(key, {}))
@@ -213,13 +213,16 @@ async def candidates(history, auth):
 
 
 def apply_pins(history, selected, labels):
-    changes = {key: labels[key] for key in selected if key in labels}
+    # BLE records have whole-second precision. Start after each slot's last
+    # observed use, independent of HA time or a clock correction on another slot.
+    changes = {}
+    for key in selected:
+        if key in labels and key in history.seen:
+            since = datetime.fromisoformat(history.seen[key]) + timedelta(seconds=1)
+            changes[key] = (labels[key], since.isoformat())
     if not changes:
         raise SyncError("sync_empty")
     options = update_names(
-        history.entry.options,
-        changes,
-        history.events + history.scan_events,
-        datetime.now(UTC).isoformat(),
+        history.entry.options, changes, history.events + history.scan_events
     )
     return {**options, "follow_pins": sorted(selected)}

@@ -221,6 +221,8 @@ class NamesFlow(config_entries.OptionsFlow):
                     return await self.async_step_clock_retry()
                 return self.async_abort(reason=str(err))
             if event:
+                if history.seen.get(event["credential"]) != event["timestamp"]:
+                    return await self.async_step_clock_retry()
                 self.learned = event
                 self.snapshot = match_snapshot(history, history.events)
                 return await self.async_step_confirm_learn()
@@ -271,9 +273,8 @@ class NamesFlow(config_entries.OptionsFlow):
                 return self.async_abort(reason="learn_ambiguous")
             options = update_names(
                 entry.options,
-                {key: self.name},
+                {key: (self.name, stamp)},
                 history.events + history.scan_events,
-                stamp,
             )
             detach_pin(options, key)
             return self.async_create_entry(title="", data=options)
