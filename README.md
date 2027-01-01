@@ -123,6 +123,8 @@ The suite uses synthetic events and a temporary Home Assistant instance with a s
 
 The reader relies on PySwitchbot’s private `_send_command` interface. Core updates may require changes. Protocol references include the [SwitchBot Ledger notes](https://github.com/marl1w/switchbot-ledger-ha/blob/main/docs/protocol.md), [Lock Ultra samples](https://github.com/hacker-home-chile/ha-switchbot-lock-logs/issues/3) and [another Bluetooth decoder](https://github.com/KifKick/ha-switchbot-ble/blob/main/custom_components/ha_switchbot_ble/sbble/devices/locks/lock_history.py).
 
-Released under the [MIT License](LICENSE).
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, testing, privacy guidance and pull requests. Maintained by [@Shanksg](https://github.com/Shanksg) under the [MIT License](LICENSE).
 
 <!-- ha-marketplace:exclude-end -->
